@@ -17,6 +17,12 @@ This is a .net 10 app that uses blazor, dapper and mysql, radzen components and 
 - When an agreed implementation plan exists, follow it as the authoritative scope. Do not propose or ask to change the plan without explicitly stating that the suggestion would deviate from the agreed plan and explaining the deviation first.
 - Keep tests focused on current supported behavior. Remove obsolete assertions or test portions that only exercise unused legacy code; do not retain them as artificial failures.
 
+## Code Organization
+- Keep projects under the existing `src`, `tests`, and `tools` folders in the root `Cya2.sln`; do not create nested source trees or duplicate solutions.
+- Group related contracts, DTOs, services, and components by feature within their existing architecture layer; reuse existing implementations before adding new ones.
+- Keep files focused on one cohesive responsibility. Aim for roughly 300-500 lines; when a file grows beyond this or mixes responsibilities, extract meaningful components or collaborators rather than merely splitting it into partial files. Avoid arbitrary fragmentation and unrelated rewrites.
+- Remove code, dependencies, empty folders, and obsolete references made unused by your changes after checking callers, DI, routes, and tests. Do not retain commented-out implementations or speculative scaffolding. Add benchmarks only for a specific measurement need.
+
 ## Data Management
 - The Donors and DonorContacts tables are application display projections, not the organization's official donor database. Contact data should be current-state only: each upload must remove contact values no longer present and retain DateCreated plus DateModified, without historical contact rows.
 - For CYA2, restricted audit-stream records may include internal numeric user IDs and should have a 90-day retention period. General diagnostic logs must continue to exclude personal values and sensitive account/intern data.

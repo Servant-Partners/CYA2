@@ -423,11 +423,12 @@ On startup, the application performs a database availability check. If the datab
 
 The repository workflow is `.github/workflows/azure-webapps-dotnet-core.yml`. It currently:
 
-- Runs on pushes to `main` or by manual workflow dispatch.
+- Validates pull requests to `main`, pushes to `main`, and manual dispatches; pull requests do not deploy.
 - Installs the .NET SDK `10.0.401` specified by the repository workflow and `global.json`.
-- Restores and builds `Cya2.sln`.
-- Publishes `src/Cya2.Web/cya2.csproj`.
-- Deploys the published package to the Azure Web App configured by the `AZURE_WEBAPP_NAME` workflow variable.
+- Restores and builds `Cya2.sln`, tests each project with separate TRX reports, and runs disposable MySQL tests as a separate reusable job. Fork PRs skip the secret-dependent Gitleaks action and report that limitation.
+- On pushes to `main` and manual dispatches, publishes `src/Cya2.Web/cya2.csproj` and deploys to the configured development Web App only after both jobs pass.
+
+This workflow targets the separate development app, not the current Visual Studio-published production/test app. Its checks and GitHub branch-protection settings are not substitutes for verifying that release process.
 
 The deployment requires the Azure OIDC secrets configured in GitHub Actions: `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, and `AZURE_SUBSCRIPTION_ID`. The Azure Web App still requires its production connection string, Google OAuth settings, and other environment-specific values to be configured outside the repository.
 

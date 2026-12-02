@@ -8,11 +8,12 @@ env:
 on:
   push:
     branches: ["main"]
+  pull_request:
+    branches: ["main"]
   workflow_dispatch:
 
 permissions:
   contents: read
-  id-token: write
 
 jobs:
   build:
@@ -25,10 +26,15 @@ jobs:
           fetch-depth: 0
 
       - name: Scan for secrets
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false
         uses: gitleaks/gitleaks-action@v3
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITLEAKS_LICENSE: ${{ secrets.GITLEAKS_LICENSE }}
+
+      - name: Report fork secret-scan limitation
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork == true
+        run: echo '::notice::Gitleaks requires repository secrets and is not run for fork pull requests; the main-branch scan still runs after merge.'
 
       - name: Set up .NET
         uses: actions/setup-dotnet@v6
@@ -50,10 +56,42 @@ jobs:
         run: dotnet restore Cya2.sln
 
       - name: Build
+        id: solution_build
         run: dotnet build Cya2.sln --configuration Release --no-restore
 
-      - name: Test
-        run: dotnet test Cya2.sln --configuration Release --no-build --logger "trx;LogFileName=test-results.trx" --results-directory TestResults
+      - name: Test Application
+        run: dotnet test tests/Cya2.Application.Tests/Cya2.Application.Tests.csproj --configuration Release --no-build --logger "trx;LogFileName=application.trx" --results-directory TestResults/Application
+
+      - name: Test Web
+        if: ${{ !cancelled() && steps.solution_build.outcome == 'success' }}
+        run: dotnet test tests/Cya2.Web.Tests/Cya2.Web.Tests.csproj --configuration Release --no-build --logger "trx;LogFileName=web.trx" --results-directory TestResults/Web
+
+      - name: Test Database without Docker
+        if: ${{ !cancelled() && steps.solution_build.outcome == 'success' }}
+        run: dotnet test tests/Cya2.Database.Tests/Cya2.Database.Tests.csproj --configuration Release --no-build --logger "trx;LogFileName=database.trx" --results-directory TestResults/Database
+
+      - name: Verify test reports
+        if: ${{ !cancelled() && steps.solution_build.outcome == 'success' }}
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import pathlib
+          import xml.etree.ElementTree as ET
+
+          for project in ("Application", "Web", "Database"):
+              reports = list((pathlib.Path("TestResults") / project).glob("*.trx"))
+              if len(reports) != 1:
+                  raise SystemExit(f"Expected one {project} report, found {len(reports)}")
+              root = ET.parse(reports[0]).getroot()
+              counters = root.find(".//{*}ResultSummary/{*}Counters")
+              if counters is None or int(counters.get("executed", "0")) == 0 or int(counters.get("failed", "0")) != 0:
+                  raise SystemExit(f"{project} report has no executed tests or contains failures")
+              results = root.findall(".//{*}UnitTestResult")
+              if len(results) != int(counters.get("total", "0")) or any(item.get("outcome") not in ("Passed", "NotExecuted") for item in results):
+                  raise SystemExit(f"{project} report has missing or unsuccessful results")
+              skipped = sum(item.get("outcome") == "NotExecuted" for item in results)
+              print(f"{project}: {counters.get('passed')} passed, {skipped} skipped")
+          PY
 
       - name: Upload test results
         if: always()
@@ -61,9 +99,10 @@ jobs:
         with:
           name: test-results
           path: TestResults/**/*.trx
-          if-no-files-found: error
+          if-no-files-found: warn
 
       - name: Publish
+        if: github.event_name != 'pull_request'
         run: |
           dotnet publish src/Cya2.Web/cya2.csproj \
             --configuration Release \
@@ -71,17 +110,26 @@ jobs:
             --output ${{ env.AZURE_WEBAPP_PACKAGE_PATH }}
 
       - name: Check publish output
+        if: github.event_name != 'pull_request'
         run: ls -la ${{ env.AZURE_WEBAPP_PACKAGE_PATH }}
 
       - name: Upload deployment artifact
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v7
         with:
           name: dotnet-app
           path: ${{ env.AZURE_WEBAPP_PACKAGE_PATH }}
 
+  mysql-tests:
+    uses: ./.github/workflows/mysql-integration-tests.yml
+
   deploy:
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
-    needs: build
+    needs: [build, mysql-tests]
+    permissions:
+      contents: read
+      id-token: write
 
     environment:
       name: Development

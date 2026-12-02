@@ -30,7 +30,7 @@ namespace Cya2.Application.Services
         private readonly ICacheInvalidationVersion _cacheInvalidationVersion;
         private readonly DonorSummaryBuilder _summaryBuilder;
         private string? _lastQuery;
-        private static readonly ConcurrentDictionary<string, SemaphoreSlim> _queryLocks = new(StringComparer.OrdinalIgnoreCase);
+        private static readonly ConcurrentDictionary<string, SemaphoreSlim> _queryLocks = new(StringComparer.Ordinal);
         private static readonly ConcurrentDictionary<string, List<string>> _accountFundsCache = new(StringComparer.OrdinalIgnoreCase);
 
         private long CurrentDonationsGeneration => _cacheInvalidationVersion.Donations;
@@ -346,7 +346,7 @@ namespace Cya2.Application.Services
                 funds = NormalizeFunds(funds.Concat(accountFacts.SubAccounts.Select(subAccount => subAccount.SubFund)));
             }
 
-            var signature = BuildFundsSignature(funds);
+            var signature = $"account:{account.AccountId}|intern:{account.InternName?.Length ?? 0}:{account.InternName}|{BuildFundsSignature(funds)}";
             if (_donorSummaryCache.TryGet(signature, dateRange.StartDate, dateRange.EndDate, CurrentDonationsGeneration, CurrentDonorContactsGeneration, CurrentAuthorizationGeneration, out var cached))
             {
                 return cached;
@@ -634,7 +634,7 @@ namespace Cya2.Application.Services
 
         private static string BuildFundsSignature(IEnumerable<string> funds)
         {
-            return string.Join("||", funds.OrderBy(f => f, StringComparer.OrdinalIgnoreCase));
+            return "funds|" + string.Join("||", funds.OrderBy(f => f, StringComparer.OrdinalIgnoreCase));
         }
 
         private static List<DonationRecord> DeduplicateDonations(List<DonationRecord> donations)

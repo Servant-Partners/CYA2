@@ -9,18 +9,6 @@ namespace Cya2.Application.Tests;
 public sealed class BlazorFlowIntegrationTests
 {
     [Fact]
-    public void AdminSelection_IsAvailableToSubsequentPageFlowForSameUser()
-    {
-        var selection = new InMemoryUserSelectionStore();
-        const string userId = "admin-42";
-
-        selection.SetSelectedAccount(userId, "FUND-A");
-
-        Assert.True(selection.TryGetSelectedAccount(userId, out var selectedFund));
-        Assert.Equal("FUND-A", selectedFund);
-    }
-
-    [Fact]
     public void AdminSharedCache_IsolatedByGenerationAndCopiesValues()
     {
         var cache = new AdminSharedCache();
@@ -163,14 +151,6 @@ public sealed class BlazorFlowIntegrationTests
         public bool TryGet(int accountId, string fund, DateTime startDate, DateTime endDate, long donationsGeneration, long donorContactsGeneration, long authorizationGeneration, out List<DonorSummaryDto> data) { data = []; return false; }
         public void Set(int accountId, string fund, DateTime startDate, DateTime endDate, long donationsGeneration, long donorContactsGeneration, long authorizationGeneration, List<DonorSummaryDto> data) { }
         public void InvalidateAll() => InvalidationCount++;
-    }
-
-    private sealed class InMemoryUserSelectionStore
-    {
-        private readonly Dictionary<string, string> _selections = new(StringComparer.OrdinalIgnoreCase);
-
-        public void SetSelectedAccount(string userId, string account, TimeSpan? ttl = null) => _selections[userId] = account;
-        public bool TryGetSelectedAccount(string userId, out string account) => _selections.TryGetValue(userId, out account!);
     }
 
     private sealed class TrackingDonorCache : IDonorSummaryCache
