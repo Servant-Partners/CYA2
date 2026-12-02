@@ -1,5 +1,3 @@
-using Cya2.Core.Enums;
-
 namespace Cya2.Core.Entities;
 
 public class Account : BaseEntity

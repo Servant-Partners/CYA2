@@ -1,0 +1,61 @@
+@using Cya2.Application.DTOs
+@inject IStringLocalizer<Resource> Localizer
+
+@if (Donors.Count > 0)
+{
+    <div class="mb-2" style="width:100%;">
+        <RadzenButton Text="@(Donors.Count == 1 ? Localizer["MissingMonthlyDonation"] : Localizer["MissingMonthlyDonations", Donors.Count])"
+                      Icon="warning" ButtonStyle="ButtonStyle.Danger" Size="ButtonSize.Small"
+                      Class="home-missing-gift-button" Style="width:100%;" Click="@(() => IsExpandedChanged.InvokeAsync(!IsExpanded))" />
+    </div>
+
+    @if (IsExpanded)
+    {
+        <RadzenCard class="mb-2" Style="border: 1px solid var(--rz-danger); background: var(--rz-base-background-color);">
+            <RadzenStack Orientation="Orientation.Horizontal" JustifyContent="JustifyContent.SpaceBetween" AlignItems="AlignItems.Center" Gap="0.5rem" Class="mb-2">
+                <RadzenText TextStyle="TextStyle.Subtitle1" Style="font-weight:600;" Class="home-missing-gift-title">@Localizer["MissingDonationsDuring", GetMonthsText()]</RadzenText>
+                <RadzenButton Icon="close" ButtonStyle="ButtonStyle.Light" Size="ButtonSize.ExtraSmall" Click="@(() => IsExpandedChanged.InvokeAsync(false))" />
+            </RadzenStack>
+            <RadzenDataGrid TItem="DonorSummaryDto" Data="@Donors" AllowSorting="true" AllowPaging="false" Style="width:100%;">
+                <Columns>
+                    <RadzenDataGridColumn TItem="DonorSummaryDto" Property="Name" Title="@Localizer["Donor"]" />
+                    <RadzenDataGridColumn TItem="DonorSummaryDto" Title="@Localizer["MissingMonths"]">
+                        <Template Context="donor">@string.Join(", ", donor.MissingMonths)</Template>
+                    </RadzenDataGridColumn>
+                </Columns>
+            </RadzenDataGrid>
+            <RadzenText TextStyle="TextStyle.Caption" Class="mt-2">* Donations are considered missing based on giving history, and may or may not be related to giver intent.</RadzenText>
+        </RadzenCard>
+    }
+}
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<DonorSummaryDto> Donors { get; set; } = [];
+    [Parameter] public bool IsExpanded { get; set; }
+    [Parameter] public EventCallback<bool> IsExpandedChanged { get; set; }
+
+    private string GetMonthsText()
+    {
+        var months = Donors.SelectMany(donor => donor.MissingMonths)
+            .Select(month => DateTime.TryParseExact(month, "MMMM yyyy", CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed)
+                ? parsed : (DateTime?)null)
+            .Where(month => month.HasValue)
+            .Select(month => new DateTime(month!.Value.Year, month.Value.Month, 1))
+            .Distinct().OrderBy(month => month).ToList();
+
+        if (months.Count == 0)
+            return Localizer["ReportedPeriod"];
+
+        return JoinWithAnd(months.GroupBy(month => month.Year).OrderBy(group => group.Key)
+            .Select(group => JoinWithAnd(group.Select(month => month.ToString("MMMM", CultureInfo.CurrentCulture)).ToList()) + $" {group.Key}")
+            .ToList());
+    }
+
+    private string JoinWithAnd(IReadOnlyList<string> values) => values.Count switch
+    {
+        0 => string.Empty,
+        1 => values[0],
+        2 => $"{values[0]} {Localizer["And"]} {values[1]}",
+        _ => $"{string.Join(", ", values.Take(values.Count - 1))} {Localizer["And"]} {values[^1]}"
+    };
+}

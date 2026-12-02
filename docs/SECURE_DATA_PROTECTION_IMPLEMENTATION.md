@@ -207,5 +207,5 @@ Historical validation at the time of this implementation (not the current suite 
 
 ## Related documentation
 
-- `docs/SECURE_DEPLOYMENT_TODO.md` - completion checklist.
+- [Production review and consolidated backlog](PRODUCTION_REVIEW.md) - engineering, pre-live acceptance, and ongoing operations.
 - `docs/CACHE_ARCHITECTURE.md` - cache sharing, invalidation, and lifetime guidance.

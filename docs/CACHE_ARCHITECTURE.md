@@ -1,6 +1,6 @@
 # CYA2 Cache Architecture
 
-> Architecture contract and implementation reference. Donation publication now invalidates Donations and DonorContacts after commit, and conservatively on uncertain commit outcomes; rejected/pre-commit failed uploads do not invalidate. See [import safety](IMPORT_SAFETY.md) for staging, atomic publication and validation limits. The [production review](PRODUCTION_REVIEW.md) remains authoritative for unresolved donor scope/grouping (A06), intern warmup (A07) and warm-cache UI acceptance. The [Web supplement](../src/Cya2.Web/docs/CACHE_ARCHITECTURE.md) covers Admin/Fund References details.
+> Canonical cache architecture and implementation reference, including the former Web/Admin supplement consolidated on 2026-12-01. Donation publication invalidates Donations and DonorContacts after commit, and conservatively on uncertain commit outcomes; rejected/confirmed pre-commit failed uploads do not invalidate. See [import safety](IMPORT_SAFETY.md) for staging, atomic publication and validation limits. The [production review](PRODUCTION_REVIEW.md) tracks remaining implementation and acceptance work; this reference is not deployment approval.
 
 ## Purpose
 
@@ -46,7 +46,7 @@ The donation/donor cache contains one entry per account and standard date range,
 
 The cached donation records retain their original `Fund`. Primary and merged-subfund rows are available for combined account totals; separate-subfund rows remain identifiable for separate views. Account-scoped repository loading includes the primary fund and every configured subfund without allowing identical fund names from another account to enter the cache.
 
-The accounting cache contains accounting transaction facts. Intern accounts use the donation/donor cache only; accounting data is not loaded for intern funds.
+The accounting cache contains accounting transaction facts. Intern accounts use donation/donor and Home summary caches, but intentionally bypass accounting fact and account-balance caches.
 
 Each bounded split cache provides:
 
@@ -68,11 +68,11 @@ Overflow keys include user ID, account/domain identity, and generation; the date
 
 `DonationCacheRecord` stores donation facts and donor identity only. Current email, phone, and address values remain in the separate `IDonorContactCache` projection.
 
-All bounded account-scoped AccountingData reads use the accounting cache, whose loader calls `IExpenseReadRepository.GetAccountingDataForAccountAsync`. The query matches the account's `AccountingClass` or `AccountNumber` and applies the broad cache date range. `IAccountFactDataService` is the only asynchronous fact-loading boundary for `AccountCalculationService`; normal calculation calls require the authenticated user ID. It filters cached records to the requested inclusive range. If a request extends outside the broad window, `AccountFactDataService` loads only uncovered date segments into the user-scoped accounting overflow cache and deduplicates the combined facts by record ID. `ExpenseService` uses this single fact-data boundary for all expense, transfer, and summary projections.
+All bounded account-scoped AccountingData reads use the accounting cache, whose loader calls `IExpenseReadRepository.GetAccountingDataForAccountAsync`. The query matches the account's `AccountingClass` or `AccountNumber` and applies the broad cache date range. Shared accounting, user-overflow accounting and balance keys normalize a missing accounting class to an empty key while retaining AccountId and their generation/coverage dimensions; repository matching is unchanged. `IAccountFactDataService` is the only asynchronous fact-loading boundary for `AccountCalculationService`; normal calculation calls require the authenticated user ID. It filters cached records to the requested inclusive range. If a request extends outside the broad window, `AccountFactDataService` loads only uncovered date segments into the user-scoped accounting overflow cache and deduplicates the combined facts by record ID. `ExpenseService` uses this single fact-data boundary for all expense, transfer, and summary projections.
 
-Home donation totals use `IAccountCalculationService.CalculateDonationTotalsAsync` or its preloaded-data equivalent. Normal asynchronous calculations require the authenticated user ID and consume facts supplied by `IAccountFactDataService`; derived-cache rebuilds use the pure preloaded-data methods. For normal accounts, the calculation consumes cached donation facts and derives the primary-fund plus merged-subaccount totals in memory; separate subaccount totals remain distinguishable. If the requested range extends outside the broad cache window, cached and repository donation rows are combined and deduplicated. Intern funds retain their intern-designation repository query semantics.
+Home donation totals use `IAccountCalculationService.CalculateDonationTotalsAsync` or its preloaded-data equivalent. Normal asynchronous calculations require the authenticated user ID and consume facts supplied by `IAccountFactDataService`; derived-cache rebuilds use the pure preloaded-data methods. For normal accounts, the calculation consumes cached donation facts and derives the primary-fund plus merged-subaccount totals in memory; separate subaccount totals remain distinguishable. If the requested range extends outside the broad cache window, cached and repository donation rows are combined and deduplicated. Intern donation queries use the exact source ID, never a shared Fund or display name.
 
-Donation and donor account paths use the same boundary. `DonationService` and the account-specific `DonorService.GetDonorSummariesForAccountAsync` path reuse compact donation facts for authorized normal accounts and filter donations in memory for narrower ranges and selected primary, merged, or separate subaccounts. Intern accounts continue to use `InternName` identity through `AccountFactDataService`; donor detail/current contact projections remain separate.
+Donation and donor account paths use the same boundary. `DonationService` and the account-specific `DonorService.GetDonorSummariesForAccountAsync` path reuse compact donation facts for authorized normal accounts and filter donations in memory for narrower ranges and selected primary, merged, or separate subaccounts. Legacy account-selection/read members named `InternName` carry the opaque, case-sensitive `InternSourceId` through `AccountFactDataService`; display labels remain separate. Donor detail/current contact projections remain separate. See [intern behavior](../src/Cya2.Web/docs/INTERN_ACCOUNT_BEHAVIOR.md).
 
 Current donor contact values are hydrated through `IDonorContactHydrationService` before both `DonationRowDto` and `DonorSummaryDto` projection. The hydrator uses the generation-aware `IDonorContactCache`, batch-loads cache misses through `IDonorContactReadRepository`, and caches empty contact results so donor selection and contact display do not require click-time queries. This applies equally to repository-loaded records and records filtered from authoritative donation facts. `DonationReadRepository` therefore selects donation facts and donor identity only; it does not duplicate the current contact projection with correlated `DonorContacts` subqueries.
 
@@ -84,19 +84,21 @@ On a direct Home load, the dashboard requests one broad donation window covering
 
 The Home Custom Date Range card is lazy: it does not load custom summary data during initial page load or account selection. When the user selects Apply, the dashboard reuses containing authoritative cache entries and derives the summary in memory, supplementing uncovered dates from the repository.
 
-`AccountSnapshotWarmupService` warms the authoritative donation and accounting fact caches before derived-cache warming. A hit in one cache does not imply a hit in the other; intern accounts intentionally warm donations only.
+`AccountSnapshotWarmupService` warms the authoritative donation and accounting fact caches before derived-cache warming. A hit in one cache does not imply a hit in the other; intern accounts warm donation facts and derived summaries/warnings without accounting facts or account-balance entries.
 Warmup requests for the same account are single-flight across initial loading and account selection: an active warmup is joined before an existing snapshot is used to start derived-cache warming. This prevents concurrent Home requests from duplicating derived cache loads.
 
 `FinancialSummaryDto` values are stored in the bounded `HomeSummaryCache` as four standard summaries per account and calendar period. Normal keys use account/fund identity; intern keys use the actual account ID and exact intern designation, donation/metadata generation, year and month, without accounting or fund identity. Central warmup and live Home reads use the same key and account metadata, including overhead, so warmed intern summaries are reusable without sharing account-specific calculations. `CacheRebuildService` is the single application-level rebuild owner invoked by startup and database invalidation through `AdminCacheWarmupCoordinator`; it coordinates Admin preload/Overview, normal summaries, and intern summaries. Donation-only invalidation advances the donations generation and removes stale donation facts, donor summaries, missing-gift results, balances, and summary entries. Accounting-only invalidation advances the accounting generation and removes stale accounting facts, balances, and affected normal summaries.
 
-`CacheRebuildService` partitions intern accounts before bulk normal-fund and accounting reads and normal summary warming. It loads intern donations by exact `DonationData.InternName` independently, then warms each intern's summary and missing-gift alerts using only that intern's rows. Bulk facts cover both Home summary periods and the Admin Overview UTC trailing-year range. Overview rebuild and fallback retain intern rows with exact-name donation totals and zero accounting balance, without populating accounting balance caches. Single and bulk intern queries use binary collation; Fund is not used for intern donation selection. The builders use one `CacheRebuildData` context to populate existing caches.
-On Home initialization, the warmup coordinator loads the default account plus up to four non-default accounts. Selecting an account while this preload is running prioritizes that account but does not cancel the remaining automatic preload.
+`CacheRebuildService` partitions intern accounts before bulk normal-fund and accounting reads and normal summary warming. It loads intern donations by exact `DonationData.InternSourceId` independently, then warms each intern's summary and missing-gift alerts using only that intern's rows. Bulk facts cover both Home summary periods and the Admin Overview UTC trailing-year range. Overview rebuild and fallback retain intern rows with exact-source-ID donation totals and zero accounting balance, without populating accounting balance caches. Single and bulk intern queries use binary comparisons/collation; Fund is not used for intern donation selection. The builders use one `CacheRebuildData` context to populate existing caches.
+On non-admin Home initialization, the warmup coordinator loads the default account plus up to four non-default accounts, or up to five accounts when there is no default. Admin initial warmup stops after the default account. Selecting an account while non-admin preload is running prioritizes that account but does not cancel the remaining automatic preload.
 
 The cache data-version monitor runs in the host as a background coordinator, but it reads source-data markers through `ICacheDataVersionProvider`. The MySQL implementation, including table-marker SQL, is owned by Infrastructure so database mechanics do not leak into the Blazor host.
 
 Cache invalidation maintains independent generations for donations, accounting, account metadata, donor/contact projections, and authorization while retaining the aggregate generation for compatibility. Donation and accounting cache keys use their respective generations, allowing independent invalidation without rebuilding unrelated fact data.
 
-User-administration transactions invalidate authorization after success and account metadata for intern creation or profile changes. An exception after a mutation is attempted can indicate an unknown commit outcome: create/update conservatively invalidate both domains, and deletion invalidates authorization. See the [Web/Admin supplement](../src/Cya2.Web/docs/CACHE_ARCHITECTURE.md); cache invalidation itself is not transactional with MySQL.
+User-administration transactions invalidate authorization after success and account metadata for intern creation or profile changes. An exception after a mutation is attempted can indicate an unknown commit outcome: create/update conservatively invalidate both domains, and deletion invalidates authorization. Cache invalidation itself is not transactional with MySQL; the UI asks the administrator to refresh and verify before retrying. Invalidation failures are logged without personal values.
+
+Intern account creation, updates and deletion invalidate `AccountMetadata` and `Authorization`, refreshing references, selectors and access lists without rewriting monetary records. Access uses `AccountsUsers`, not an Intern login role. Authorization invalidation explicitly clears `IAdminSharedCache` so Manage Users and account selectors reload without an application restart.
 
 ### 2. Derived caches
 
@@ -120,7 +122,7 @@ The following matrix records the current implementation contract. A cache's regi
 |---|---|---|---|---|---|---|---|---|
 | Donation/donor facts | Compact donation identity, display, fund, and subaccount facts | Process-wide singleton | Yes, after authorization | Account ID, normalized fund, donations generation, broad window | No TTL; maximum 64 entries and approximately 64 MB | LRU | Donation/metadata generation pruning; rollback and unknown changes clear all entries | Services authorize before shared-cache access |
 | Accounting facts | Compact accounting transaction facts | Process-wide singleton | Yes, after authorization | Account ID, accounting identity, accounting generation, broad window | No TTL; maximum 64 entries and approximately 64 MB | LRU | Accounting/metadata generation pruning; rollback and unknown changes clear all entries | Services authorize before shared-cache access |
-| Home summary DTO | Four standard Home financial summary DTOs for one normal account or intern identity and calendar period | Process-wide singleton | Yes, after authorization | Normal: account ID and normalized fund; intern: InternName; applicable Donations/Accounting/AccountMetadata generation, year, month | No TTL; maximum 256 entries | LRU | Replaced/pruned on financial or account-metadata generation changes; startup and database-update summary rebuild | Dashboard service revalidates current user/account access before projection |
+| Home summary DTO | Four standard Home financial summary DTOs for one normal account or intern identity and calendar period | Process-wide singleton | Yes, after authorization | Normal: account ID and normalized fund; intern: account ID and exact intern source ID; applicable Donations/Accounting/AccountMetadata generation, year, month | No TTL; maximum 256 entries | LRU | Replaced/pruned on financial or account-metadata generation changes; startup and database-update summary rebuild | Dashboard service revalidates current user/account access before projection |
 | Dashboard calculation projection | Snapshot rows mapped for dashboard calculations | Request-local | No | Account fund, requested window | No retention | Request lifetime | None; source snapshot generation controls freshness | Dashboard service revalidates context/account access |
 | Donation DTO | Presentation donation data | Request-local | No | Request scope and date range | No retention | Request lifetime | None; source snapshot/repository data is reloaded as required | Donation service authorizes before reads |
 | Expense DTO | Presentation expense/accounting data | Request-local | No | Request scope and date range | No retention | Request lifetime | None; source snapshot/repository data is reloaded as required | Expense service authorizes before reads |
@@ -147,12 +149,7 @@ Shared, overflow and rebuild fact queries include the entire selected calendar e
 
 ### Current cache gaps and follow-up requirements
 
-The matrix documents current behavior; it does not imply that every cache already meets the target architecture. The following remain implementation follow-up items:
-
-- Add separate configurable freshness and capacity settings rather than relying only on hard-coded limits.
-- Add cache counters for hits, misses, evictions, expirations, invalidations, and authorization rejections without logging donor values.
-- Add expiration-focused tests for caches that currently have no TTL.
-- Add integration coverage for authorization changes across shared cache entries.
+The matrix documents current behavior, not a claim that every cache meets a future target architecture. Freshness/capacity configuration, non-personal cache counters and authorization/invalidation coverage are tracked under [production backlog C01/C06](PRODUCTION_REVIEW.md#c--ongoing-operations-and-measured-improvements). No-TTL caches require capacity/generation tests; a TTL or expiration test is appropriate only if an explicit freshness policy is introduced.
 
 `AccountMetadataCache` is intentionally an administrative preload cache. It does not replace the authorized account-membership query used to build `UserAccountContext`; cached metadata must never be treated as proof that a user may access an account.
 
@@ -161,6 +158,8 @@ Admin overview balance totals are published to the shared account-balance cache 
 These changes must preserve central invalidation and broad snapshot reuse for narrower contained date ranges.
 
 `DonorSummaryCache` is the cache-aware boundary for the Donors page. Donor summaries are keyed by normalized scope, requested date range, and donation/contact/authorization generations. `DonorService` performs a cache lookup before entering the per-request single-flight query lock, then checks again after acquiring the lock so concurrent requests do not duplicate repository work.
+
+Within `src\Cya2.Application\Donors`, `DonorService` owns fact loading, current-contact hydration and cache orchestration. Its internal `DonorSummaryBuilder` owns identity-based aggregation, per-fund frequency/missing-gift calculations and display/contact formatting over the supplied rows. The builder does not query repositories or own a cache; on-demand and warmup paths use the same aggregation rules.
 
 `MissingGiftCache` stores the already-filtered Home warning result, keyed by account identity, fund, requested date range, and source generations. Central `CacheRebuildService` populates it from the shared `CacheRebuildData` donation snapshot using the Home six-month warning range, bounded concurrency, and the same donor-summary/missing-gift rules used by on-demand requests. Normal accounts use their selected account rows; intern accounts use exact-source-ID rows. It is invalidated by `ImportCacheInvalidator` together with the other shared caches.
 
@@ -179,6 +178,8 @@ The Donors UI prepares the cached summary rows once after loading by populating 
 ### 3. Dashboard projections
 
 `FinancialDashboardService` uses `IAccountFactDataService` and the authoritative donation/accounting caches, then maps the resulting facts into `DashboardAccountCacheData` for the duration of the calculation. The projection is not retained as a separate scoped cache. The former combined account snapshot cache and loader have been removed; dashboard calculations no longer depend on that duplicate cache path.
+
+Within `src\Cya2.Application\Reporting`, `DashboardSummaryBuilder` assembles summaries and as-of balances from supplied facts. `DashboardVisualizationBuilder` builds authorized monthly series using the existing account context/calculation services and the dashboard service's cached balance calculation. `FinancialDashboardService` retains summary/fact-cache loading, generation keys and warmup orchestration. These internal collaborators introduce no additional caches or DI registrations and do not change cache coverage, lifetimes, invalidation or database-unavailable behavior.
 
 ### 4. Account-context cache
 
@@ -203,7 +204,7 @@ The process-wide context cache is bounded to 256 entries with LRU eviction and h
 
 **Primary types:** `FundReferenceDto`, `IFundReferenceCache`, and `FundReferenceService`.
 
-The fund-reference cache stores the complete account selector metadata together with the user IDs assigned to each account. It is populated through bulk account, bulk access, and current `DonationData.InternName` reads, then reused by `UserAccountContextService` so normal account-selector construction does not issue per-user account-list queries. Admin preload also warms this cache.
+The fund-reference cache stores complete account selector metadata together with the user IDs assigned to each account. It is populated through bulk account and access reads; intern source IDs and display names come from explicit account metadata, not donation-name discovery. It is reused by `UserAccountContextService` so normal account-selector construction does not issue per-user account-list queries. Admin account preload maps these cached references into `IAdminSharedCache` instead of querying Accounts again.
 
 The assigned user IDs are only a selector-filtering hint. `AccountSelectionCoordinator` revalidates the selected account against current authorization before warming or loading account data, and the financial services continue to authorize before returning data. Account metadata and authorization mutations advance the relevant generations and invalidate the reference cache.
 
@@ -214,7 +215,7 @@ The assigned user IDs are only a selector-filtering hint. `AccountSelectionCoord
 - `IAdminPreloadService` / `AdminPreloadService`
 - `IAdminRecentAccountSnapshotService` / `AdminRecentAccountSnapshotService`
 
-These are scoped Admin-specific caches and are intentionally separate from the regular authoritative fact-cache path.
+These scoped services use the generation-aware `IAdminSharedCache` and account metadata caches, separate from the regular authoritative fact-cache path.
 
 `AdminPreloadService` supports bounded popup data such as:
 
@@ -226,12 +227,20 @@ These are scoped Admin-specific caches and are intentionally separate from the r
 
 Background central metadata warmup does not load staff. Staff reads revalidate the current administrator before accessing the shared cache; only successful authorized loads are cached, including a genuinely empty result. Failed or unauthorized loads do not populate the cache and a later request can retry. A result loaded against an old generation is not stored under a newer generation.
 
-Accounts Overview displays the account rows before financial aggregates complete. Its aggregate load uses one batched accounting query and one batched non-intern donation query, then applies the existing account and subaccount calculation rules in memory. Intern-designated accounts retain their specialized donation query path.
+Accounts Overview remains in its loading state until financial aggregates are available rather than publishing zero-valued placeholder rows. Its fallback aggregate load uses batched accounting and non-intern donation queries, then applies the existing account and subaccount calculation rules in memory. Intern accounts retain their exact-source-ID donation query path and zero accounting balances.
 
 For non-admin users, the initial account warmup can warm the configured default account plus a bounded set of recent non-default accounts. For Admin users, the initial warmup stops after the configured default account; it does not automatically warm additional accounts. Explicit account selection may still warm the selected account on demand.
 
 Admin preload data must not be used as a reason to warm every account at startup.
-The Admin page prioritizes account, staff, and subaccount data needed by its controls, renders those collections, and only then starts default-account and admin preload warmups. Database latency and the overview's per-account calculations must not block the first interactive response. Overview warmup is bounded to two accounts concurrently so it does not monopolize the shared database connection pool. Preload timing and item counts are logged to distinguish cold-load latency from later cache reuse.
+The Admin page prioritizes account, staff and subaccount data needed by its controls, renders those collections, and only then starts default-account and admin preload warmups. Financial loading must not block the first interactive response. Overview fallback uses bulk donation/intern/accounting reads rather than per-account repository loops; the separate `AccountSnapshotWarmupService` limits account warmups to two concurrently. Preload timing and item counts distinguish cold-load latency from cache reuse.
+
+### Fund References
+
+`AdminPreloadService.GetSubAccountsAsync` reuses the shared Admin cache and populates the per-account metadata cache. The Fund References dialog builds lightweight display rows from cached primary accounts and subaccounts. Merged and separate subfunds inherit Class, Fund Num and Overhead from their parent by `AccountId`; cached entities are not modified. These display rows are not added to primary-account selector references, and opening the dialog introduces no separate repository loader or cache.
+
+Account/subaccount writes and account imports invalidate `AccountMetadata`, so subsequent rows reflect parent edits, reparenting and deleted subfunds. Account projections no longer carry the unused `OtherFunds` flag; additional-fund relationships remain in `SubAccounts` by `AccountId` and `Kind`.
+
+Admin rollback completion displays warnings separately from success and explicitly identifies partial committed changes. Partial and uncertain outcomes request invalidation even if the overall rollback result is unsuccessful; cache-refresh failure does not reverse committed database work.
 
 ### Database availability recovery
 
@@ -250,20 +259,19 @@ Central cache creation is queued after application startup when the initial data
 
 `ImportCacheInvalidator.InvalidateAll()` is the central application operation for invalidating account-derived data. It:
 
-1. Clears donation session data.
-2. Clears donor summary data.
-3. Clears expense session data.
-4. Clears dashboard DTO data.
-5. Clears all authoritative fact-cache entries.
-6. Advances the global cache generation.
+1. Clears shared and user-overflow fact caches, donor summaries and missing-gift results.
+2. Clears current donor contacts, account metadata, Admin shared data and selector references.
+3. Advances all domain generations and the aggregate generation.
+4. Clears numeric balances and Home summaries.
+5. Requests one coordinated central rebuild through domain invalidation.
 
 The donor-contact cache is also cleared during central invalidation. The next donor or donation projection therefore reloads current contact values rather than retaining contact fields embedded in older derived DTOs.
 
 Advancing the generation causes:
 
-- Existing scoped dashboard caches to clear on their next access.
-- Cached user account contexts to reload current account metadata.
-- New snapshot requests to use fresh data.
+- Derived cache keys to observe the new source generations.
+- Cached user account contexts to reload current account metadata and access lists.
+- New fact requests to use fresh data.
 
 ### When to invalidate
 
@@ -280,12 +288,13 @@ Call the central invalidator after every successful operation that changes data 
 
 | Mutation | Invalidation domain | Central rebuild behavior |
 |---|---|---|
-| `DonationData` import or rollback | `Donations` | Prunes donation, donor, missing-gift, balance, and Home summary generations, then rebuilds Admin Overview and Home summaries from one bulk snapshot. |
-| Accounting import or rollback | `Accounting` | Prunes accounting, balance, and Home summary generations, then rebuilds Admin Overview and Home summaries from one bulk snapshot. |
+| Committed donation import; uncertain donation publication | `Donations` and `DonorContacts` | Clears current contacts and derived donor/warning results, prunes donation, balance and Home summary generations, then rebuilds Admin Overview and Home summaries from one bulk snapshot. |
+| Committed accounting import; uncertain accounting publication | `Accounting` | Prunes accounting, balance and Home summary generations, then rebuilds Admin Overview and Home summaries from one bulk snapshot. |
+| Rollback success, partial committed changes or uncertain outcome | All domains | Clears shared/overflow facts, current contacts, derived/metadata/reference caches and requests a central rebuild; the overall result need not be successful for committed changes to require invalidation. |
 | Account or subaccount create/update/delete, including `BalanceAdjustment` | `AccountMetadata` | Invalidates account metadata and Admin shared caches, prunes donation/accounting facts plus balance and Home summaries, then rebuilds metadata, Admin Overview, and Home summaries. |
 | User profile, account-access, create, or delete | `Authorization` | Advances authorization/context generations and invalidates selector-reference data; it does not rebuild financial facts because user changes do not change donations or accounting. |
 
-The application write services issue these invalidations after successful database writes. UI components may refresh their local view state afterward, but cache correctness does not depend on a particular Blazor page calling the invalidator. Authorization changes must still be revalidated at financial-data access boundaries.
+The application write services issue these invalidations after successful database writes or conservatively on uncertain outcomes. The standard Admin upload handler does not invalidate all caches merely when work is queued. UI components may refresh their local view state afterward, but cache correctness does not depend on a particular Blazor page calling the invalidator. Authorization changes must still be revalidated at financial-data access boundaries.
 
 Invalidate only after the database operation succeeds. Do not invalidate for a failed operation unless the operation may have partially changed the database and the failure-handling design requires it.
 
@@ -318,7 +327,7 @@ Do not require the selected UI range to equal a special canonical range before u
 
 Home's four-period summary and Accounts Overview cumulative balances require accounting history from the beginning of the ledger, not just the donation/reporting window. Central rebuild and the overview fallback bulk-load accounting from `DateTime.MinValue` through their reporting end date, including rebuilds that do not warm Home summaries. A cold Home summary load reads the same full accounting history through its summary end date directly via the accounting loader. These historical rows are transient calculation inputs: only the resulting presentation DTOs and numeric as-of balances are retained, and lifetime rows are not inserted into or substituted for the bounded shared accounting fact cache. Donation reporting windows and the overview's special trailing-period range remain unchanged. `BalanceAdjustment` is added once to the signed cumulative accounting total.
 
-Home summary balances use the existing inclusive, end-of-day balance convention. When a generation-matched Home summary is cached, the prior-year summary starting balance is used as the earliest end-of-day anchor (the day before the prior-year period begins). The anchor balance is then moved forward or backward using the existing accounting classification and signed-transaction rules; `BalanceAdjustment` is not applied a second time. If no cached anchor exists, the existing forward calculation path remains the fallback.
+Home summary balances use the existing inclusive, end-of-day balance convention. The prior-year starting balance includes signed accounting through December 31 two years ago plus the account adjustment once. When a generation-matched Home summary is cached, that balance is the earliest end-of-day anchor (the day before the prior-year period begins). The anchor balance is then moved forward or backward using the existing accounting classification and signed-transaction rules; `BalanceAdjustment` is not applied a second time. If no cached anchor exists, the existing forward calculation path remains the fallback.
 
 Anchor lookup and summary creation share the same account identity, calendar year/month, and domain-generation key (Donations + Accounting + AccountMetadata for normal accounts; Donations + AccountMetadata for interns). The global invalidation counter used by the numeric balance cache is not a Home summary generation. This prevents a generation-key mismatch from bypassing the historical anchor on custom-range reads. Intern summary balances remain donation-only and do not load accounting history.
 
@@ -338,7 +347,7 @@ Use `IAccountFactDataService.GetDonationDataAsync` for the normal account-range 
 
 Primary includes the primary fund and its merged subfunds; All additionally includes separate subfunds. Explicit selections accept only separate subaccounts, and invalid selections return no rows. Donor exports revalidate account access and reuse this selection path. Intern selections use an intern-identity cache scope and exact, case-sensitive InternSourceId donation reads rather than display-name or shared fund selection.
 
-Donor IDs are global across funds, resolved from direct Constituent IDs, eligible third-party soft-credit recipient IDs, and unambiguous normalized-name matches when an applicable ID is blank. Equal direct and recipient IDs share an identity. Summaries group the already-authorized selected donations by shared DonorId, not display name; duplicate names remain distinct. Combined-fund summaries use each fund's latest stored frequency, or classify that fund's selected history when absent: matching frequencies retain their shared label, otherwise the summary displays Mixed. Mixed is summary-only, never a persisted gift classification. Missing-gift checks remain fund-specific, including for Mixed donors, without changing warning-only contact hydration. Summary keys, invalidation, authorization, and precaching schedules are unchanged. Fact caches preserve DonorId and soft-credit metadata; contact caches remain current-state projections keyed by DonorId. Donation publication and rollback invalidate both donation and contact generations because retained historical gifts can be relinked. Shared identity does not authorize donation access outside the selected account or intern scope.
+Donor IDs are global across funds. Standard donation publication requires the applicable direct Constituent ID or third-party soft-credit recipient ID for non-anonymous rows, with no name fallback. Equal direct and recipient IDs share an identity; anonymous gifts remain isolated from named projections. Summaries group the already-authorized selected donations by shared DonorId, not display name; duplicate names remain distinct. Combined-fund summaries use each fund's latest stored frequency, or classify that fund's selected history when absent: matching frequencies retain their shared label, otherwise the summary displays Mixed. Mixed is summary-only, never a persisted gift classification. Missing-gift checks remain fund-specific, including for Mixed donors, without changing warning-only contact hydration. Summary keys, authorization and precaching schedules are unchanged. Fact caches preserve DonorId and soft-credit metadata; contact caches remain current-state projections keyed by DonorId. Donation publication and rollback invalidate donation and contact generations because replacement can change surviving contact evidence and historical frequencies. Shared identity does not authorize donation access outside the selected account or intern scope.
 
 The Donors page is cache-aware at the presentation boundary as well as in the application services:
 
@@ -355,7 +364,7 @@ Home and Account Summaries use direct dashboard projections backed by authoritat
 
 Home starts account warmup after its first render, once the initial Home load has completed. The default account is prioritized first; when that warmup completes, background warmup for the remaining bounded set of recent non-default accounts starts immediately. Warmup must not block the initial Home render, and it must not be implemented with a fixed timer-based delay.
 
-When a default account exists, warmup includes the default account plus up to four recent non-default accounts. When no default account exists, it includes up to five accounts. The selected warning date range is passed through the complete derived-cache warmup for every account, including the default account; the warning cache is therefore ready when Home computes the alert. Selecting another account awaits that account's warmup, then the coordinator resumes the remaining background work afterward.
+For non-admin users, warmup includes the default account plus up to four recent non-default accounts, or up to five accounts without a default. Admin initial warmup includes only the default account. The selected warning date range is passed through the complete derived-cache warmup for every warmed account, including the default; the warning cache is therefore ready when Home computes the alert. Selecting another account awaits that account's warmup, then the coordinator resumes any remaining non-admin background work.
 
 ### Admin
 
@@ -444,6 +453,8 @@ When validating a new feature, inspect logs for:
 A performance improvement is not valid if it produces stale or unauthorized data. Correctness and invalidation behavior take priority over reducing database calls.
 
 ## Service registrations
+
+Application cache contracts, keys/models, implementations, loaders, invalidation and warmup coordinators live together in `src\Cya2.Application\Caching`. Account fact-access/calculation services live in `Accounts`, Admin overview preload lives in `Administration`, and import orchestration lives in `Imports`. The feature-folder reorganization preserves existing namespaces, DI lifetimes and cache behavior.
 
 The primary cache lifetimes are centralized in:
 

@@ -143,6 +143,23 @@ Install the .NET SDK version specified by the repository's root `global.json` fi
 
 The `global.json` configuration allows later patch updates in the same feature band and does not allow prerelease SDKs. The GitHub Actions workflow uses the same `10.0.401` SDK version.
 
+On Windows, install the pinned SDK with Windows Package Manager and approve the administrator prompt:
+
+```powershell
+winget install --id Microsoft.DotNet.SDK.10 --exact --version 10.0.401 --source winget
+```
+
+From the repository root, verify installation and SDK selection:
+
+```powershell
+dotnet --list-sdks
+dotnet --version
+```
+
+The SDK list should include `10.0.401`. With that version installed and no later patch in the same feature band, `dotnet --version` should return `10.0.401`. Other SDKs, including .NET 11, can remain installed side by side; `global.json` keeps this repository on the .NET 10 SDK feature band. The application still targets `net10.0`.
+
+If Visual Studio or an existing terminal does not detect the installation, restart it and verify again. Installing an SDK locally does not change GitHub-hosted runners; all three workflows already select the matching SDK, either explicitly or through `global.json`.
+
 ### MySQL
 
 The initial schema targets MySQL 8.0 or later because it uses the `utf8mb4_0900_ai_ci` collation.
@@ -194,7 +211,7 @@ dotnet restore Cya2.sln
 
 For example, if the repository was cloned to `D:\source\Cya2`, then `<repository-root>` is `D:\source\Cya2`. All paths in this document that begin with `src`, `tools`, `database`, or `tests` are relative to that directory.
 
-The primary solution is `Cya2.sln`. It contains these projects:
+The repository's solution is `Cya2.sln`, used by Visual Studio and CI. Its `src` solution folder contains these production projects:
 
 - `src/Cya2.Web/cya2.csproj` — the Blazor web application.
 - `src/Cya2.Core/Cya2.Core.csproj`.
@@ -202,7 +219,15 @@ The primary solution is `Cya2.sln`. It contains these projects:
 - `src/Cya2.Infrastructure/Cya2.Infrastructure.csproj`.
 - `src/Cya2.Shared/Cya2.Shared.csproj`.
 
-The test project is `tests/Cya2.Application.Tests/Cya2.Application.Tests.csproj` and can be run separately or from Visual Studio Test Explorer.
+The `tests` solution folder contains all three test projects:
+
+- `tests\Cya2.Application.Tests\Cya2.Application.Tests.csproj`.
+- `tests\Cya2.Web.Tests\Cya2.Web.Tests.csproj`.
+- `tests\Cya2.Database.Tests\Cya2.Database.Tests.csproj`.
+
+The `tools` solution folder contains `Cya2.DatabaseMigrator`. The solution contains nine projects: five production projects, three test projects and the migrator. No benchmark projects are retained; add a focused benchmark only when a specific measurement is needed.
+
+No separate test-only solution is required. Tests can run from Visual Studio Test Explorer with `Cya2.sln` open, from an individual test project, or with `dotnet test Cya2.sln`. See [MySQL integration tests](DATABASE_TESTS.md) for the database suite's opt-in requirements.
 
 Build the solution with:
 
@@ -210,11 +235,50 @@ Build the solution with:
 dotnet build Cya2.sln
 ```
 
-Run the tests with:
+Run the application and Web unit tests separately with:
 
 ```text
-dotnet test tests/Cya2.Application.Tests/Cya2.Application.Tests.csproj
+dotnet test tests\Cya2.Application.Tests\Cya2.Application.Tests.csproj
+dotnet test tests\Cya2.Web.Tests\Cya2.Web.Tests.csproj
 ```
+
+### Application source organization
+
+`src\Cya2.Application` groups each feature's contracts, DTOs and services together rather than using project-wide `Interfaces`, `DTOs`, `Models` and `Services` folders:
+
+| Folder | Responsibility |
+| --- | --- |
+| `Accounts` | Account access listings, selection/context, fact access, calculations, intern accounts and fund references. |
+| `Administration` | Administrative account/user operations and overview preload. |
+| `Auditing` | Audit event contracts and application service. |
+| `Caching` | Cache contracts, keys/models, implementations, loaders, invalidation and warmup coordination. |
+| `Donations` | Donation query/presentation services and DTOs. |
+| `Donors` | Donor queries, current-contact hydration, export and DTOs. |
+| `Expenses` | Expense query/presentation services and DTOs. |
+| `Identity` | Google sign-in, authorization, user identity/settings and session state. |
+| `Imports` | Upload admission, previews, import/rollback contracts, orchestration, diagnostics and progress. |
+| `Reporting` | Dashboard projections, accounting processing, reverse balances and date-range selection. |
+| `Extensions` | Central Application dependency-injection registrations. |
+
+The existing `Cya2.Application.Interfaces`, `.DTOs`, `.Models`, `.Services` and `.Diagnostics` namespaces are intentionally preserved so callers do not need unrelated changes. This is a source-layout change only: dependency direction, registrations/lifetimes, cache semantics, import safety and database-unavailable startup behavior are unchanged. New files belong in their owning feature, not in new project-wide type folders.
+
+Large services delegate cohesive calculations to internal collaborators: `DonorSummaryBuilder` handles donor aggregation, while `DashboardSummaryBuilder` and `DashboardVisualizationBuilder` handle financial summaries and monthly series. Their public service contracts and constructors remain unchanged; cache/fact loading stays behind the existing application services.
+
+The unused legacy donation/donor entity graph, its contact/address value objects, unused DTOs/enums and empty repository/queue placeholders have been removed. Active donation and donor flows use the existing read models, canonical import write models and current-state contact projections. Only obsolete tests of the removed entity graph were retired; current import, anonymity, identity, frequency and missing-gift tests remain.
+
+### Web component organization
+
+Routed pages retain account/date selection, authorization and data-loading coordination. Feature components under `src\Cya2.Web\Components` own the extracted workflows and presentation:
+
+| Folder | Responsibility |
+| --- | --- |
+| `Administration` | `AdminImportActions` owns donation/accounting upload confirmation, progress admission and rollback. Notifications return to Admin's existing notice policy; a Blazor section renders the rollback overlay outside the collapsible toolbar. |
+| `Reporting` | Home's fixed-period summary cards, missing-gift disclosure and account visualization chart. |
+| `Donations` | Giving grid, donation list, chart controls/series and shared anonymous/non-anonymous donor labels. |
+
+Pages keep disclosure/chart selection state that must survive switching views. Donor contact dialogs still use the already-loaded contact projection rather than fetching contacts on a click. Existing page-local unscoped styles intentionally continue to cover these child components; this extraction does not introduce a new CSS strategy.
+
+`App.razor` remains the active router; the unused alternate router and confirmation-dialog prototype were removed. The host still registers the Infrastructure database guard, startup probe and availability monitor; the duplicate Web guard was removed without changing limited-mode behavior. The root `.github\copilot-instructions.md` is the repository-wide instruction source; the stale nested Web copy was removed.
 
 ## 4. Create and initialize the local database
 
