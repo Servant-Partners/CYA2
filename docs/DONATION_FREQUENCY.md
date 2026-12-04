@@ -2,7 +2,7 @@
 
 ## Completion plan and scope
 
-The completion sequence is: preserve the existing changes and synthetic benchmark; use the collected CPU baseline; finish chronological classification and occurrence identity; integrate affected-group targeted replay; add database-free regressions; build, run safe tests, and remeasure the same benchmark. The implementation does not start the configured application or database, initialize schema, run Docker, or perform rollback/provider simulations. Provider/UI acceptance remains operator-run.
+The completed implementation covers chronological classification and occurrence identity, affected-group targeted replay and database-free regressions. Historical synthetic CPU comparisons are recorded in `MEMORY_USAGE_INVESTIGATION.md`; the benchmark projects and generated artifacts were removed on 2026-12-01 at the owner's request. Create a new focused benchmark only when needed. The implementation does not start the configured application or database, initialize schema, run Docker, or perform rollback/provider simulations. Provider/UI acceptance remains operator-run.
 
 This supersedes the older import-plan language about retaining the previous whole-history classifier unchanged. It does not authorize unrelated contact/evidence, cache, account, startup, authorization, or schema redesign.
 
@@ -46,4 +46,4 @@ Persisted gifts are classified independently per donor/fund. For combined select
 
 ## Measurements
 
-See `MEMORY_USAGE_INVESTIGATION.md` for the frozen benchmark before/after CPU results and limitations. The measured workload is synthetic and database-free. It does not establish publication SQL latency, peak live heap, retained heap, working set, or a measured retention reduction.
+See `MEMORY_USAGE_INVESTIGATION.md` for historical before/after CPU results and limitations. The retired workload was synthetic and database-free; it is no longer available to rerun from this checkout. Those measurements do not establish publication SQL latency, peak live heap, retained heap, working set, or a measured retention reduction.

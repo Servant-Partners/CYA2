@@ -32,7 +32,7 @@ The security workflow is independent of the existing deployment workflow, so its
 
 Dependabot update PRs are not a full GitHub Actions vulnerability scanner. Enable GitHub dependency graph and Dependabot alerts/security updates in repository **Settings → Advanced Security** (or **Code security**, depending on GitHub UI). Confirm availability for the repository's visibility and plan. These settings cannot be enabled by committing YAML alone. Alerts provide advisory-based coverage for supported ecosystems, including Actions where GitHub recognizes the dependencies; investigate alerts separately from the NuGet CI report.
 
-The dependency-security workflow runs on update PRs, but it does not build/test them. Before merging, run the solution build/unit/web tests and Docker database tests where relevant. Existing build/deploy and database workflows run after a merge to main; they were not restructured by this change.
+The dependency-security workflow does not itself build or test update PRs. The separate build/development-deploy workflow runs solution and disposable-MySQL tests on PRs to main; inspect both workflow results before merging. Required branch checks must be configured separately in GitHub.
 
 ## Ownership and response
 

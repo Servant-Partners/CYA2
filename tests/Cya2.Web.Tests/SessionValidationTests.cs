@@ -8,9 +8,10 @@ using Xunit;
 
 namespace Cya2.Web.Tests;
 
-public sealed class SessionValidationTests
+public sealed class SessionValidationTests : IDisposable
 {
     private static readonly DateTimeOffset Now = new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+    private readonly BrowserSessionTestContext session = new(Now);
 
     [Theory]
     [InlineData("Admin")]
@@ -61,24 +62,27 @@ public sealed class SessionValidationTests
     }
 
     [Fact]
+    public async Task IdleExpiry_IsEnforcedBeforeAccessingUnavailableDatabase()
+    {
+        var repository = new UserRepositoryStub { Throw = true };
+        var principal = Principal("Admin", Now.AddHours(4));
+        session.Clock.Advance(TimeSpan.FromMinutes(15));
+        Assert.Equal(SessionValidationResult.IdleExpired, await Create(repository).ValidateAsync(principal));
+        Assert.Equal(0, repository.ReadCount);
+    }
+
+    [Fact]
     public async Task MissingExpiryOrUserId_IsRevoked()
     {
         var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim("AuthLevel", "Admin")], "test"));
         Assert.Equal(SessionValidationResult.Revoked, await Create(new UserRepositoryStub()).ValidateAsync(principal));
     }
 
-    private static SessionValidationService Create(UserRepositoryStub users) => new(users, new FixedClock(), NullLogger<SessionValidationService>.Instance);
+    private SessionValidationService Create(UserRepositoryStub users) => new(users, session.Clock, NullLogger<SessionValidationService>.Instance, session.Store);
 
-    private static ClaimsPrincipal Principal(string role, DateTimeOffset expires) => new(new ClaimsIdentity([
-        new Claim("UserId", "7"),
-        new Claim("AuthLevel", role),
-        new Claim(SessionValidationService.ExpiresClaim, expires.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture))
-    ], "test"));
+    private ClaimsPrincipal Principal(string role, DateTimeOffset expires) => session.Principal(role, expires);
 
-    private sealed class FixedClock : TimeProvider
-    {
-        public override DateTimeOffset GetUtcNow() => Now;
-    }
+    public void Dispose() => session.Dispose();
 
     private sealed class UserRepositoryStub : IUserRepository
     {

@@ -1,0 +1,102 @@
+@using Cya2.Application.DTOs
+@inject IStringLocalizer<Resource> Localizer
+
+            <RadzenCard class="mt-4">
+                <div class="home-visualization-chart-wrap">
+                <RadzenChart Style="height: 360px; margin-top:0.5rem;">
+                    @if (GraphType == VisualizationGraphType.Line)
+                    {
+                        <RadzenLineSeries Data="@Data" CategoryProperty="MonthLabel" ValueProperty="DonationTotal" Title="@Localizer["Donations"]">
+                            <RadzenSeriesDataLabels Visible="@ShowLabels" />
+                        </RadzenLineSeries>
+                        @if (IsInternAccount)
+                        {
+                            <RadzenLineSeries Data="@Data" CategoryProperty="MonthLabel" ValueProperty="OverheadTotal" Title="@Localizer["Overhead"]">
+                                <RadzenSeriesDataLabels Visible="@ShowLabels" />
+                            </RadzenLineSeries>
+                        }
+                        else
+                        {
+                            <RadzenLineSeries Data="@Data" CategoryProperty="MonthLabel" ValueProperty="ExpenseTotal" Title="@Localizer["Expenses"]">
+                                <RadzenSeriesDataLabels Visible="@ShowLabels" />
+                            </RadzenLineSeries>
+                        }
+                        @if (!IsInternAccount)
+                        {
+                            <RadzenLineSeries Data="@Data" CategoryProperty="MonthLabel" ValueProperty="Balance" Title="@Localizer["CurrentBalance"]">
+                                <RadzenSeriesDataLabels Visible="@ShowLabels" />
+                            </RadzenLineSeries>
+                        }
+                    }
+                    else if (GraphType == VisualizationGraphType.Area)
+                    {
+                        <RadzenAreaSeries Data="@Data" CategoryProperty="MonthLabel" ValueProperty="DonationTotal" Title="@Localizer["Donations"]">
+                            <RadzenSeriesDataLabels Visible="@ShowLabels" />
+                        </RadzenAreaSeries>
+                        @if (IsInternAccount)
+                        {
+                            <RadzenAreaSeries Data="@Data" CategoryProperty="MonthLabel" ValueProperty="OverheadTotal" Title="@Localizer["Overhead"]">
+                                <RadzenSeriesDataLabels Visible="@ShowLabels" />
+                            </RadzenAreaSeries>
+                        }
+                        else
+                        {
+                            <RadzenAreaSeries Data="@Data" CategoryProperty="MonthLabel" ValueProperty="ExpenseTotal" Title="@Localizer["Expenses"]">
+                                <RadzenSeriesDataLabels Visible="@ShowLabels" />
+                            </RadzenAreaSeries>
+                        }
+                        @if (!IsInternAccount)
+                        {
+                            <RadzenAreaSeries Data="@Data" CategoryProperty="MonthLabel" ValueProperty="Balance" Title="@Localizer["CurrentBalance"]">
+                                <RadzenSeriesDataLabels Visible="@ShowLabels" />
+                            </RadzenAreaSeries>
+                        }
+                    }
+                    else
+                    {
+                        <RadzenColumnSeries Data="@Data" CategoryProperty="MonthLabel" ValueProperty="DonationTotal" Title="@Localizer["Donations"]">
+                            <RadzenSeriesDataLabels Visible="@ShowLabels" />
+                        </RadzenColumnSeries>
+                        @if (IsInternAccount)
+                        {
+                            <RadzenColumnSeries Data="@Data" CategoryProperty="MonthLabel" ValueProperty="OverheadTotal" Title="@Localizer["Overhead"]">
+                                <RadzenSeriesDataLabels Visible="@ShowLabels" />
+                            </RadzenColumnSeries>
+                        }
+                        else
+                        {
+                            <RadzenColumnSeries Data="@Data" CategoryProperty="MonthLabel" ValueProperty="ExpenseTotal" Title="@Localizer["Expenses"]">
+                                <RadzenSeriesDataLabels Visible="@ShowLabels" />
+                            </RadzenColumnSeries>
+                        }
+                        @if (!IsInternAccount)
+                        {
+                            <RadzenColumnSeries Data="@Data" CategoryProperty="MonthLabel" ValueProperty="Balance" Title="@Localizer["CurrentBalance"]">
+                                <RadzenSeriesDataLabels Visible="@ShowLabels" />
+                            </RadzenColumnSeries>
+                        }
+                    }
+                    <RadzenCategoryAxis />
+                    <RadzenValueAxis Formatter="@FormatVisualizationCurrency" />
+                    <RadzenLegend Visible="true" />
+                </RadzenChart>
+                </div>
+            </RadzenCard>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<MonthlyAccountVisualizationDto> Data { get; set; } = [];
+    [Parameter] public VisualizationGraphType GraphType { get; set; } = VisualizationGraphType.Line;
+    [Parameter] public bool IsInternAccount { get; set; }
+    [Parameter] public bool ShowLabels { get; set; }
+
+    public enum VisualizationGraphType { Line, Area, Column }
+
+    private string FormatVisualizationCurrency(object value)
+    {
+        if (value is decimal dec) return dec.ToString("C0", CultureInfo.CurrentCulture);
+        if (value is double dbl) return dbl.ToString("C0", CultureInfo.CurrentCulture);
+        return decimal.TryParse(value?.ToString(), out var parsed)
+            ? parsed.ToString("C0", CultureInfo.CurrentCulture)
+            : 0m.ToString("C0", CultureInfo.CurrentCulture);
+    }
+}

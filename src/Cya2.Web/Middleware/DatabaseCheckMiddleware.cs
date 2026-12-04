@@ -38,6 +38,8 @@ public class DatabaseCheckMiddleware
             context.Request.Path.StartsWithSegments("/database-error") ||
             context.Request.Path.StartsWithSegments("/error") ||
             context.Request.Path.StartsWithSegments("/not-authorized") ||
+            context.Request.Path.StartsWithSegments("/logout") ||
+            context.Request.Path.StartsWithSegments("/api/session") ||
             context.Request.Path.StartsWithSegments("/logged-out"))
         {
             await _next(context);

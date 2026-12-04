@@ -1,0 +1,472 @@
+@using Cya2.Application.DTOs
+@using Cya2.Application.Interfaces
+@using Cya2.Core.Entities
+@using Microsoft.AspNetCore.Components.Sections
+@inject IStringLocalizer<Resource> Localizer
+@inject DialogService DialogService
+@inject ILogger<AdminImportActions> _logger
+@inject ISessionImportProgressService SessionImportProgressService
+@inject IImportOrchestrationService ImportOrchestrationService
+@inject IRollbackService RollbackService
+@inject IAdminPreloadService AdminPreloadService
+@inject IAccountSnapshotWarmupService AccountSnapshotWarmupService
+
+        <!-- Right group: upload controls -->
+        <RadzenStack Orientation="Orientation.Horizontal" AlignItems="AlignItems.Center" Gap="0.75rem" Class="admin-top-right" Style="max-width:100%; box-sizing:border-box;">
+            <div style="display:flex; align-items:center; gap:0.5rem;">
+                <InputFile id="donationFileInput" style="display:none" OnChange="OnDonationInputFileChange" accept=".xlsx" />
+                <label for="donationFileInput" class="rz-button rz-button-primary" style="background-color:#0a3b6b; border-color:#0a3b6b; color: white; cursor: pointer; display:inline-flex; align-items:center; gap:0.5rem; padding:0 0.75rem; border-radius:4px; height:38px; font-size:14px;font-weight:600;">
+                    @Localizer["UploadDonationData"]
+                </label>
+            </div>
+
+            <div style="display:flex; align-items:center; gap:0.5rem;">
+                <InputFile id="accountingFileInput" style="display:none" OnChange="OnAccountingInputFileChange" accept=".xlsx" />
+                <label for="accountingFileInput" class="rz-button rz-button-primary" style="background-color:#0a3b6b; border-color:#0a3b6b; color: white; cursor: pointer; display:inline-flex; align-items:center; gap:0.5rem; padding:0 0.75rem; border-radius:4px; height:38px; font-size:14px;font-weight:600;">
+                    @Localizer["UploadAccountingData"]
+                </label>
+            </div>
+
+            <!-- Rollback button with danger styling (use ButtonStyle.Danger so it matches DeleteUser) -->
+            <RadzenButton Text="@Localizer["RollbackLastUpdate"]"
+                          ButtonStyle="ButtonStyle.Danger"
+                          Icon="history"
+                          Class="admin-rollback-btn"
+                          Click="@(async () => await OpenRollbackDialog())" />
+        </RadzenStack>
+
+<SectionContent SectionId="@RollbackSectionId">
+    @if (showRollbackDialog)
+    {
+        <div style="position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.5); z-index: 10000; display: flex; align-items: center; justify-content: center;">
+            <RadzenCard Class="admin-rollback-dialog" Style="width:min(96vw, 600px); min-width:0; max-width:96vw; padding: 1rem; background: white; border-radius: 8px; box-shadow: 0 4px 20px rgba(0,0,0,0.3); box-sizing:border-box;">
+                <RadzenStack Orientation="Orientation.Vertical" Gap="1.5rem">
+                    <RadzenStack Orientation="Orientation.Horizontal" AlignItems="AlignItems.Center" Gap="1rem">
+                        <i class="bi bi-clock-history" style="font-size: 1.5rem; color: #dc3545;"></i>
+                        <RadzenText TextStyle="TextStyle.H6" Style="margin: 0; color: #212529;">@GetLocalizedString("RollbackLastUpdate", "Rollback Last Update")</RadzenText>
+                    </RadzenStack>
+
+                    <RadzenText TextStyle="TextStyle.Body1" Style="color: #212529; margin: 0; font-weight: 700;">
+                        @GetLocalizedString("RollbackDescription", "Select which data table or tables to rollback. This will undue the last upload to any selected table.")
+                    </RadzenText>
+
+                    <!-- Rollback Options -->
+                    <RadzenStack Orientation="Orientation.Vertical" Gap="1rem" Style="padding: 1rem; background-color: #f8f9fa; border-radius: 6px;">
+                        <RadzenStack Orientation="Orientation.Vertical" Gap="0.75rem">
+                            <RadzenRadioButtonList @bind-value="rollbackTarget" Orientation="Orientation.Vertical" Gap="0.75rem">
+                                <Items>
+                                    <RadzenRadioButtonListItem Text="@GetRollbackOptionText("donations")" Value='"donations"' />
+                                    <RadzenRadioButtonListItem Text="@GetRollbackOptionText("accounting")" Value='"accounting"' />
+                                    <RadzenRadioButtonListItem Text="@GetRollbackOptionText("both")" Value='"both"' />
+                                </Items>
+                            </RadzenRadioButtonList>
+                        </RadzenStack>
+                    </RadzenStack>
+
+                    <!-- Status and Error Messages -->
+                    @if (!string.IsNullOrEmpty(rollbackStatus))
+                    {
+                        <RadzenAlert AlertStyle="AlertStyle.Info" ShowIcon="true" Variant="Variant.Filled">
+                            @rollbackStatus
+                        </RadzenAlert>
+                    }
+
+                    @if (!string.IsNullOrEmpty(rollbackError))
+                    {
+                        <RadzenAlert AlertStyle="AlertStyle.Danger" ShowIcon="true" Variant="Variant.Filled">
+                            @rollbackError
+                        </RadzenAlert>
+                    }
+
+                    <!-- Action Buttons -->
+                    <RadzenStack Orientation="Orientation.Horizontal" JustifyContent="JustifyContent.End" Gap="1rem" Style="margin-top: 1rem;">
+                        <RadzenButton Text="@GetLocalizedString("Cancel", "Cancel")" 
+                                      ButtonStyle="ButtonStyle.Light" 
+                                      Click="CancelRollback" 
+                                      Disabled="@(!string.IsNullOrEmpty(rollbackStatus))" />
+                        
+                        <RadzenButton Text="@GetLocalizedString("ExecuteRollback", "Execute Rollback")" 
+                                      ButtonStyle="ButtonStyle.Danger" 
+                                      Icon="play_arrow"
+                                      Click="@(async () => await ExecuteRollbackWithConfirm())" 
+                                      Disabled="@(string.IsNullOrEmpty(rollbackTarget) || !string.IsNullOrEmpty(rollbackStatus))" />
+                    </RadzenStack>
+                </RadzenStack>
+            </RadzenCard>
+        </div>
+    }
+</SectionContent>
+
+@code {
+    [Parameter, EditorRequired] public Action<NotificationMessage> NotifyAdmin { get; set; } = default!;
+    [Parameter, EditorRequired] public object RollbackSectionId { get; set; } = default!;
+        private bool showRollbackDialog = false;
+        private string rollbackTarget = string.Empty; // "donations", "accounting", "both"
+        private string rollbackStatus = string.Empty;
+        private string rollbackError = string.Empty;
+        private RollbackAvailabilityInfo? rollbackAvailability;
+        private async Task ShowUploadConfirmationAsync(FilePreviewResult? preview, string importType, Func<Task<FilePreviewResult>>? preparePreview = null)
+        {
+            var progressId = Guid.NewGuid().ToString("N");
+            var submitted = false;
+            var options = BuildAdminDialogOptions(width: "520px", height: "auto", resizable: false, showClose: preparePreview is null, closeDialogOnOverlayClick: false);
+            if (preparePreview is not null)
+            {
+                options.CloseDialogOnEsc = false;
+                options.ShowTitle = false;
+            }
+
+            var confirmed = await DialogService.OpenAsync<UploadConfirmationDialog>(
+                title: Localizer["ConfirmUpload"],
+                parameters: new Dictionary<string, object?>
+                {
+                    { "Preview", preview },
+                    { "PreparePreview", preparePreview is null ? null : (Func<Task<FilePreviewResult>>)(async () =>
+                        {
+                            try
+                            {
+                                return preview = await preparePreview();
+                            }
+                            finally
+                            {
+                                options.ShowTitle = true;
+                                DialogService.Refresh();
+                            }
+                        }) },
+                    { "ProgressId", progressId },
+                    { "SubmitImport", (Func<Task>)(async () =>
+                        {
+                            if (preview is null) return;
+                            submitted = true;
+                            await SubmitImportFromPreview(preview.PreviewId, importType, preview.RequiresOldDateAcknowledgment, progressId);
+                        }) }
+                },
+                options: options);
+
+            if (confirmed is bool b && b)
+            {
+                _logger.LogInformation("Upload dialog completed for {Type}", importType);
+            }
+            else
+            {
+                if (!submitted && preview is not null) await ImportOrchestrationService.DiscardPreviewAsync(preview.PreviewId, importType);
+                _logger.LogInformation("Upload dialog closed for {Type}", importType);
+            }
+        }
+
+        private async Task SubmitImportFromPreview(string previewId, string importType, bool oldDateAcknowledged, string progressId)
+        {
+            try
+            {
+                // Call the import service directly
+                ImportResult result;
+                if (importType == "donations")
+                {
+                    result = await ImportOrchestrationService.StartImportFromPreviewAsync(previewId, "donations", oldDateAcknowledged, progressId);
+                }
+                else if (importType == "accounting")
+                {
+                    result = await ImportOrchestrationService.StartImportFromPreviewAsync(previewId, "accounting", false, progressId);
+                }
+                else
+                {
+                    throw new ArgumentException("Invalid import type");
+                }
+
+                if (result == null || result.Errors.Count > 0 || string.IsNullOrWhiteSpace(result.ProgressId))
+                {
+                    throw new Cya2.Application.Services.ImportUploadValidationException(
+                        result?.Errors.Count > 0 ? string.Join(Environment.NewLine, result.Errors) : Localizer["ImportProgressIdMissing"].Value);
+                }
+
+                SessionImportProgressService.SetImportProgressId(result.ProgressId);
+
+                _logger.LogInformation("Import started with ProgressId {ProgressId}", result.ProgressId);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError("StartImportFromPreview failed for {Type}. ExceptionType={ExceptionType}", importType, ex.GetType().Name);
+                NotifyAdmin(new NotificationMessage
+                {
+                    Severity = NotificationSeverity.Error,
+                        Summary = Localizer["ImportError"],
+                    Detail = cya2.Services.AdminNotificationPolicy.UploadErrorDetail(ex, Localizer),
+                    Duration = 4000
+                });
+                throw;
+            }
+        }
+
+        private async Task OnDonationInputFileChange(InputFileChangeEventArgs e)
+        {
+            try
+            {
+                var file = e.File;
+                if (file == null) return;
+
+                const long maxAllowedBytes = 5_000L * 1024;
+                if (file.Size > maxAllowedBytes)
+                    throw new Cya2.Application.Services.ImportUploadValidationException(Localizer["UploadFileTooLarge", maxAllowedBytes / 1024].Value);
+                await ShowUploadConfirmationAsync(null, "donations", async () =>
+                {
+                    await using var stream = file.OpenReadStream(maxAllowedBytes);
+                    return await ImportOrchestrationService.PreviewAsync(
+                        stream, "donations", file.Name, file.ContentType ?? string.Empty, CancellationToken.None);
+                });
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError("Donation file upload failed. ExceptionType={ExceptionType}", ex.GetType().Name);
+                NotifyAdmin(new NotificationMessage
+                {
+                    Severity = NotificationSeverity.Error,
+                    Summary = Localizer["UploadError"],
+                    Detail = cya2.Services.AdminNotificationPolicy.UploadErrorDetail(ex, Localizer),
+                    Duration = 4000
+                });
+            }
+        }
+
+        private async Task OnAccountingInputFileChange(InputFileChangeEventArgs e)
+        {
+            try
+            {
+                var file = e.File;
+                if (file == null) return;
+
+                const long maxAllowedBytes = 5_000L * 1024;
+                if (file.Size > maxAllowedBytes)
+                    throw new Cya2.Application.Services.ImportUploadValidationException(Localizer["UploadFileTooLarge", maxAllowedBytes / 1024].Value);
+                await ShowUploadConfirmationAsync(null, "accounting", async () =>
+                {
+                    await using var stream = file.OpenReadStream(maxAllowedBytes);
+                    return await ImportOrchestrationService.PreviewAsync(
+                        stream, "accounting", file.Name, file.ContentType ?? string.Empty, CancellationToken.None);
+                });
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError("Accounting file upload failed. ExceptionType={ExceptionType}", ex.GetType().Name);
+                NotifyAdmin(new NotificationMessage
+                {
+                    Severity = NotificationSeverity.Error,
+                    Summary = Localizer["UploadError"],
+                    Detail = cya2.Services.AdminNotificationPolicy.UploadErrorDetail(ex, Localizer),
+                    Duration = 4000
+                });
+            }
+        }
+
+        // Rollback functionality implementation
+        private async Task OpenRollbackDialog()
+        {
+            try
+            {
+                rollbackError = string.Empty;
+                rollbackStatus = string.Empty;
+                rollbackTarget = string.Empty;
+                rollbackAvailability = null;
+                
+                // Check what backups are available
+                var availability = await RollbackService.GetRollbackAvailabilityAsync();
+                rollbackAvailability = availability;
+                
+                if (!availability.CanRollback)
+                {
+                    if (!string.IsNullOrEmpty(availability.ErrorMessage))
+                    {
+                        rollbackError = availability.ErrorMessage;
+                    }
+                    else
+                    {
+                        rollbackError = "No recent backups are available for rollback.";
+                    }
+                    showRollbackDialog = true;
+                    return;
+                }
+                
+                // Show available rollback options
+                showRollbackDialog = true;
+                StateHasChanged();
+            }
+            catch (Exception)
+            {
+                rollbackError = Localizer["SafeOperationError"];
+                showRollbackDialog = true;
+            }
+        }
+
+        private string GetRollbackOptionText(string target)
+        {
+            if (rollbackAvailability == null)
+            {
+                return target switch
+                {
+                    "donations" => GetLocalizedString("RollbackDonations", "Donation Data"),
+                    "accounting" => GetLocalizedString("RollbackAccounting", "Accounting Data"),
+                    "both" => GetLocalizedString("RollbackBoth", "Rollback Both Donation and Accounting Data"),
+                    _ => target
+                };
+            }
+
+            string FormatBackupInfo(BackupInfo? info)
+                => info == null
+                    ? GetLocalizedString("NoBackupAvailable", "No backup available")
+                    : $"{info.BackupAt:yyyy-MM-dd HH:mm}, data through: {(info.MostRecentDataDate.HasValue ? info.MostRecentDataDate.Value.ToString("yyyy-MM-dd") : "n/a")} ({info.RecordCount:N0} rows)";
+
+            return target switch
+            {
+                "donations" => $"{GetLocalizedString("RollbackDonations", "Donation Data")} - {FormatBackupInfo(rollbackAvailability.LatestDonationBackup)}",
+                "accounting" => $"{GetLocalizedString("RollbackAccounting", "Accounting Data")} - {FormatBackupInfo(rollbackAvailability.LatestAccountingBackup)}",
+                "both" => GetLocalizedString("RollbackBoth", "Rollback Both Donation and Accounting Data"),
+                _ => target
+            };
+        }
+
+        private async Task ExecuteRollbackWithConfirm()
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(rollbackTarget))
+                {
+                    rollbackError = "Please select a rollback target";
+                    StateHasChanged();
+                    return;
+                }
+
+                var targetText = rollbackTarget switch
+                {
+                    "donations" => GetLocalizedString("RollbackDonations", "Donation Data"),
+                    "accounting" => GetLocalizedString("RollbackAccounting", "Accounting Data"),
+                    "both" => GetLocalizedString("RollbackBoth", "Rollback Both Donation and Accounting Data"),
+                    _ => rollbackTarget
+                };
+
+                var title = GetLocalizedString("ConfirmRollback", "Confirm Rollback");
+                var message = string.Format(GetLocalizedString("ConfirmRollbackMessage", "Are you sure you want to rollback: {0}?"), targetText);
+
+                // Hide the rollback overlay to ensure the confirm dialog is visible above everything
+                bool wasDialogShowing = showRollbackDialog;
+                if (wasDialogShowing)
+                {
+                    showRollbackDialog = false;
+                    StateHasChanged();
+                    await Task.Yield();
+                }
+
+                var confirmed = await DialogService.OpenAsync<RollbackConfirmDialog>(
+                    GetLocalizedString("ConfirmRollback", "Confirm Rollback"),
+                    new Dictionary<string, object?> { { "Message", message } },
+                    BuildAdminDialogOptions(width: "420px", closeDialogOnOverlayClick: false));
+
+                // Restore the rollback overlay
+                if (wasDialogShowing)
+                {
+                    showRollbackDialog = true;
+                    StateHasChanged();
+                }
+
+                if (confirmed == true)
+                {
+                    await ExecuteRollback();
+                }
+            }
+            catch (Exception)
+            {
+                rollbackError = Localizer["SafeOperationError"];
+                rollbackStatus = string.Empty;
+                StateHasChanged();
+            }
+        }
+
+        private async Task ExecuteRollback()
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(rollbackTarget))
+                {
+                    rollbackError = "Please select a rollback target";
+                    return;
+                }
+
+                rollbackError = string.Empty;
+                rollbackStatus = "Executing rollback...";
+                StateHasChanged();
+                
+                // Execute the rollback
+                var result = await RollbackService.ExecuteRollbackAsync(rollbackTarget);
+                
+                if (result.Success)
+                {
+                    rollbackStatus = string.Join(" ", new[] { result.Message }.Concat(result.Warnings));
+                    AdminPreloadService.Invalidate();
+                    AccountSnapshotWarmupService.Invalidate();
+                    
+                    // Auto-close dialog after success and show notification
+                    await Task.Delay(3000);
+                    showRollbackDialog = false;
+                    
+                    // Show success notification
+                    NotifyAdmin(new NotificationMessage
+                    {
+                        Severity = result.Warnings.Count == 0 ? NotificationSeverity.Success : NotificationSeverity.Warning,
+                        Summary = "Rollback Complete",
+                        Detail = rollbackStatus,
+                        Duration = 8000
+                    });
+                }
+                else
+                {
+                    rollbackError = string.Join(" ", new[] { result.ErrorMessage }.Concat(result.Warnings));
+                    if (result.ChangesCommitted)
+                        rollbackError = "Some rollback changes were committed. " + rollbackError;
+                    rollbackStatus = string.Empty;
+                }
+                
+            }
+            catch (Exception)
+            {
+                rollbackError = Localizer["SafeOperationError"];
+                rollbackStatus = string.Empty;
+            }
+        }
+
+        private void CancelRollback()
+        {
+            showRollbackDialog = false;
+            rollbackTarget = string.Empty;
+            rollbackError = string.Empty;
+            rollbackStatus = string.Empty;
+        }
+
+        private string GetLocalizedString(string key, string fallback)
+        {
+            try
+            {
+                var localized = Localizer[key];
+                return localized.ResourceNotFound ? fallback : localized.Value;
+            }
+            catch
+            {
+                return fallback;
+            }
+        }
+
+        private static DialogOptions BuildAdminDialogOptions(
+            string width,
+            string height = "auto",
+            bool resizable = false,
+            bool showClose = true,
+            bool closeDialogOnOverlayClick = true)
+            => new DialogOptions
+            {
+                Width = width,
+                Height = height,
+                Resizable = resizable,
+                ShowClose = showClose,
+                Draggable = false,
+                CloseDialogOnOverlayClick = closeDialogOnOverlayClick,
+                Style = "max-width:96vw; max-height:90vh;"
+            };
+
+}

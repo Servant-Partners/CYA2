@@ -20,13 +20,4 @@
     <ProjectReference Include="..\Cya2.Core\Cya2.Core.csproj" />
   </ItemGroup>
 
-  <ItemGroup>
-    <Compile Remove="Interfaces\ICommonServices.cs" />
-    <Compile Remove="Interfaces\IApplicationServices.cs" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <Folder Include="Utilities\" />
-  </ItemGroup>
-
 </Project>
