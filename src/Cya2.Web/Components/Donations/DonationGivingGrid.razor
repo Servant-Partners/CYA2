@@ -1,0 +1,130 @@
+@using Cya2.Application.DTOs
+@inject IStringLocalizer<Resource> Localizer
+            <RadzenCard Class="giving-grid-card" Style="margin-top:0.75rem;">
+                <div class="giving-grid-wrapper">
+                <RadzenDataGrid TItem="DonationPivotRowDto"
+                                Data="@pivotRows"
+                                Class="@(Compact ? "giving-grid compact-data-grid" : "giving-grid")"
+                                 Dense="@Compact"
+                                 AllowPaging="false"
+                                 AllowSorting="false"
+                                 AllowFiltering="false"
+                                 AllowVirtualization="false"
+                                 AllowColumnReorder="false"
+                                 AllowColumnPicking="false"
+                                 ShowColumnMenu="false"
+                                 ShowColumnTitleAsTooltip="false"
+                                 @ref="_givingGridRef"
+                                 CellRender="@OnGivingGridCellRender"
+                                 EmptyText="@EmptyText">
+                    <Columns>
+                        <!-- Donor: header/cell left -->
+                        <RadzenDataGridColumn TItem="DonationPivotRowDto"
+                                              Title="@(Localizer["Donor"])"
+                                              Width="200px"
+                                              Frozen="true"
+                                              FrozenPosition="FrozenColumnPosition.Left"
+                                              OrderIndex="0"
+                                              TextAlign="TextAlign.Left">
+                            <Template Context="row">
+                                <DonationDonorLabel IsAnonymous="@row.IsAnonymous" DonorName="@row.Donor" OnClick="@(() => OnDonorSelected.InvokeAsync(row))" />
+                            </Template>
+                            <FooterTemplate>
+                                <strong>@Localizer["Total"]</strong>
+                            </FooterTemplate>
+                        </RadzenDataGridColumn>
+
+                        @for (var i = 0; i < monthColumns.Count; i++)
+                        {
+                            var month = monthColumns[i];
+                            <!-- Months: header left, cell will be right via CellRender -->
+                            <RadzenDataGridColumn @key="month"
+                                                  TItem="DonationPivotRowDto"
+                                                  Title="@(GetMonthHeader(month))"
+                                                  TextAlign="TextAlign.Left"
+                                                  Width="@MonthColumnWidth"
+                                                  OrderIndex="@(i + 1)">
+                                <Template Context="row">
+                                    @{
+                                        var has = row.Monthly.TryGetValue(month, out var amt);
+                                    }
+                                    @(has && amt != 0m ? amt.ToString("C0") : "")
+                                </Template>
+                                <FooterTemplate>
+                                    @{
+                                        var mt = monthTotals.TryGetValue(month, out var t) ? t : 0m;
+                                    }
+                                    <div style="text-align: right; width: 100%;"><strong>@mt.ToString("C0")</strong></div>
+                                </FooterTemplate>
+                            </RadzenDataGridColumn>
+                        }
+
+                        <!-- Total: header left, cell will be right via CellRender -->
+                        <RadzenDataGridColumn TItem="DonationPivotRowDto"
+                                              Title="@(Localizer["Total"])"
+                                              TextAlign="TextAlign.Left"
+                                              Width="90px"
+                                              OrderIndex="@(monthColumns.Count + 1)">
+                            <Template Context="row">
+                                <strong>@row.Total.ToString("C0")</strong>
+                            </Template>
+                            <FooterTemplate>
+                                <div style="text-align: right; width: 100%;"><strong>@grandTotal.ToString("C0")</strong></div>
+                            </FooterTemplate>
+                        </RadzenDataGridColumn>
+                    </Columns>
+                </RadzenDataGrid>
+                </div>
+            </RadzenCard>
+
+@code {
+    [Parameter] public DateTime StartDate { get; set; }
+    [Parameter] public DateTime EndDate { get; set; }
+    [Parameter] public bool Compact { get; set; }
+    [Parameter] public string EmptyText { get; set; } = string.Empty;
+    [Parameter, EditorRequired] public DonationPivotResultDto Pivot { get; set; } = new();
+    [Parameter] public EventCallback<DonationPivotRowDto> OnDonorSelected { get; set; }
+    private IReadOnlyList<DateTime> monthColumns => Pivot.MonthColumns;
+    private IReadOnlyList<DonationPivotRowDto> pivotRows => Pivot.Rows;
+    private IReadOnlyDictionary<DateTime, decimal> monthTotals => Pivot.MonthTotals;
+    private decimal grandTotal => Pivot.GrandTotal;
+    private string MonthColumnWidth => "90px";
+    private RadzenDataGrid<DonationPivotRowDto>? _givingGridRef;
+    private DonationPivotResultDto? renderedPivot;
+    private bool reloadPending;
+
+    protected override void OnParametersSet()
+    {
+        reloadPending |= !ReferenceEquals(renderedPivot, Pivot);
+        renderedPivot = Pivot;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (reloadPending && _givingGridRef is not null)
+        {
+            reloadPending = false;
+            await _givingGridRef.Reload();
+        }
+    }
+    private string GetMonthHeader(DateTime m)
+    {
+        var singleYear = StartDate.Year == EndDate.Year;
+        return singleYear ? m.ToString("MMM") : m.ToString("MMM yy");
+    }
+    private void OnGivingGridCellRender(DataGridCellRenderEventArgs<DonationPivotRowDto> args)
+    {
+        if (args.Column?.OrderIndex is int idx && idx >= 1)
+        {
+            var style = "text-align: right !important;";
+            if (args.Attributes.TryGetValue("style", out var existing) && existing is string s && !string.IsNullOrWhiteSpace(s))
+            {
+                args.Attributes["style"] = s.EndsWith(";") ? s + style : s + ";" + style;
+            }
+            else
+            {
+                args.Attributes["style"] = style;
+            }
+        }
+    }
+}

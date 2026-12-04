@@ -22,12 +22,15 @@
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         if (firstRender)
-            await JS.InvokeVoidAsync("authHelpers.clearResumeState");
+            await JS.InvokeVoidAsync("authHelpers.notifySignedOut", Reason);
     }
+
+    [SupplyParameterFromQuery(Name = "reason")]
+    public string? Reason { get; set; }
 }
                     <h2 class="card-title mb-3">@Localizer["LoggedOutHeader"]</h2>
-                    <p class="card-text mb-4">@Localizer["LoggedOutMessage"]</p>
-                    <a href="/" class="btn btn-primary btn-lg">
+                    <p class="card-text mb-4">@Localizer[Reason == "idle" ? "IdleLoggedOutMessage" : Reason == "expired" ? "ExpiredLoggedOutMessage" : "LoggedOutMessage"]</p>
+                    <a href="/api/login" class="btn btn-primary btn-lg">
                         <i class="bi bi-google me-2"></i> @Localizer["SignInWithGoogle"]
                     </a>
                 </div>

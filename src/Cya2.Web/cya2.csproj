@@ -30,9 +30,6 @@
   </ItemGroup>
 
   <ItemGroup>
-  </ItemGroup>
-
-  <ItemGroup>
     <EmbeddedResource Update="Components\Shared\LanguageResources\Resource.en-US.resx">
       <LogicalName>cya2.Components.Shared.LanguageResources.Resource.en-US.resources</LogicalName>
     </EmbeddedResource>

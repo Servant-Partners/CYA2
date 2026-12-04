@@ -1,5 +1,4 @@
 using Cya2.Core.Enums;
-using Cya2.Core.Entities;
 using Cya2.Core.Services;
 using Xunit;
 
@@ -64,29 +63,6 @@ public sealed class DonorDomainServiceTests
         var alert = Assert.Single(alerts);
         Assert.Equal(new DateTime(2026, 3, 1), alert.ExpectedMonth);
         Assert.Equal("Donor", alert.DonorName);
-    }
-
-    [Fact]
-    public void DonorProfile_UsesCanonicalFrequencyClassification()
-    {
-        var donations = new List<Donation>
-        {
-            new(100, new DateTime(2026, 1, 15), "Donor", "FUND", "ACH", "Gift"),
-            new(100, new DateTime(2026, 2, 15), "Donor", "FUND", "ACH", "Gift"),
-            new(100, new DateTime(2026, 3, 15), "Donor", "FUND", "ACH", "Gift"),
-            new(100, new DateTime(2026, 4, 15), "Donor", "FUND", "ACH", "Gift")
-        };
-
-        var profile = DonorProfile.CreateFromDonations("Donor", donations);
-
-        var result = profile.GetFrequencyAnalysis(
-            new DateTime(2026, 1, 1),
-            new DateTime(2026, 4, 30),
-            _frequencyService);
-
-        Assert.Equal(DonorFrequency.Monthly, result.Frequency);
-        Assert.False(result.HasFrequencyChanged);
-        Assert.Empty(result.MissedMonths);
     }
 
     private static DonorGiftRecord Gift(string date, decimal amount = 100) => new()

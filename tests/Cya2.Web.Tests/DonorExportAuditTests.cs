@@ -26,6 +26,38 @@ public sealed class DonorExportAuditTests
         else Assert.NotEmpty(Assert.IsType<FileContentResult>(result).FileContents);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PendingRequiredAuditBlocksWorkbookAndAsyncFailurePreventsRelease(bool rejectAudit)
+    {
+        var audit = new Audit { PendingRequired = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously) };
+        var exportTask = Controller(new Export(), audit).ExportData();
+        try
+        {
+            await audit.RequiredEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.NotSame(exportTask, await Task.WhenAny(exportTask, Task.Delay(TimeSpan.FromMilliseconds(200))));
+            Assert.Equal(1, audit.RequiredCalls);
+            if (rejectAudit) audit.PendingRequired.SetException(new AuditPersistenceException());
+            else audit.PendingRequired.SetResult();
+
+            var result = await exportTask.WaitAsync(TimeSpan.FromSeconds(5));
+            if (rejectAudit)
+            {
+                Assert.Equal(StatusCodes.Status500InternalServerError, Assert.IsType<ObjectResult>(result).StatusCode);
+                Assert.Contains(AuditEventTypes.DonorExportFailed, audit.Events);
+            }
+            else
+            {
+                Assert.NotEmpty(Assert.IsType<FileContentResult>(result).FileContents);
+            }
+        }
+        finally
+        {
+            audit.PendingRequired.TrySetResult();
+        }
+    }
+
     [Fact]
     public async Task GenerationFailureNeverRecordsCompletion()
     {
@@ -61,10 +93,14 @@ public sealed class DonorExportAuditTests
     {
         public bool Reject;
         public int RequiredCalls;
+        public TaskCompletionSource RequiredEntered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource? PendingRequired;
         public List<string> Events { get; } = [];
         public Task RecordRequiredAsync(int? actorUserId, string eventType, string outcome, string? traceId = null, int? itemCount = null, CancellationToken cancellationToken = default)
         {
             RequiredCalls++;
+            RequiredEntered.TrySetResult();
+            if (PendingRequired is not null) return PendingRequired.Task;
             if (Reject) throw new AuditPersistenceException();
             return RecordAsync(actorUserId, eventType, outcome, traceId, itemCount, cancellationToken);
         }

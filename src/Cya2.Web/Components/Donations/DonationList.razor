@@ -1,0 +1,56 @@
+@using Cya2.Application.DTOs
+@inject IStringLocalizer<Resource> Localizer
+            <!-- Summary cards and list layout -->
+            <div class="donation-list-layout">
+                <div class="donation-summary-col">
+                    <DonationSummaryCard Donations="@Donations" 
+                                         StartDate="@StartDate" 
+                                         EndDate="@EndDate" />
+                </div>
+
+                <div class="donation-grid-col" style="margin-top: 0.5rem;">
+                    <RadzenDataGrid Data="@Donations"
+                                    TItem="DonationRowDto"
+                                    AllowFiltering="true"
+                                    AllowColumnResize="true"
+                                    AllowSorting="true"
+                                    AllowPaging="false"
+                                    Dense="@Compact"
+                                    FilterMode="FilterMode.Advanced"
+                                     ShowColumnTitleAsTooltip="false"
+                                    EmptyText="@EmptyText"
+                                    Class="@(Compact ? "donation-list compact-data-grid" : "donation-list")">
+                        <Columns>
+                            <RadzenDataGridColumn TItem="DonationRowDto" Property="Date" Title="@(Localizer["Date"])" FormatString="{0:MM/dd/yyyy}" Width="110px" />
+                            <RadzenDataGridColumn TItem="DonationRowDto" Property="Donor" Title="@(Localizer["Donor"])" Width="200px" Frozen="true" FrozenPosition="FrozenColumnPosition.Left">
+                                <Template Context="donation">
+                                <DonationDonorLabel IsAnonymous="@donation.IsAnonymous" DonorName="@donation.Donor" OnClick="@(() => OnDonorSelected.InvokeAsync(donation))" />
+                                </Template>
+                            </RadzenDataGridColumn>
+                            <RadzenDataGridColumn TItem="DonationRowDto" Property="Amount" Title="@(Localizer["Amount"])" FormatString="{0:C2}" Width="90px" />
+                            <RadzenDataGridColumn TItem="DonationRowDto" Property="TransactionType" Title="@(Localizer["TransactionType"])" Width="110px" />
+                            <RadzenDataGridColumn TItem="DonationRowDto" Property="Frequency" Title="@(Localizer["Frequency"])" Width="100px">
+                                <Template Context="donation">
+                                    @if (!string.IsNullOrEmpty(donation.Frequency))
+                                    {
+                                        <span>@donation.Frequency</span>
+                                    }
+                                </Template>
+                            </RadzenDataGridColumn>
+                        </Columns>
+                    </RadzenDataGrid>
+                    <div style="display:flex;justify-content:flex-end;gap:0.5rem;padding:0.75rem 1rem;font-weight:600;border-top:1px solid var(--rz-border-color);">
+                        <span>@Localizer["Total"]:</span>
+                        <span>@Donations.Sum(d => Convert.ToDecimal(d.Amount)).ToString("C2")</span>
+                    </div>
+                </div>
+            </div>
+
+@code {
+    [Parameter] public DateTime StartDate { get; set; }
+    [Parameter] public DateTime EndDate { get; set; }
+    [Parameter] public bool Compact { get; set; }
+    [Parameter] public string EmptyText { get; set; } = string.Empty;
+    [Parameter, EditorRequired] public List<DonationRowDto> Donations { get; set; } = [];
+    [Parameter] public EventCallback<DonationRowDto> OnDonorSelected { get; set; }
+}

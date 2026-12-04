@@ -73,8 +73,8 @@ Existing documentation describes today's implementation. Do not treat the ID-bas
 
 Verify paths and call sites again at the start of each implementation phase; line numbers are intentionally not used as durable task identifiers.
 
-- Browser/confirmation: src/Cya2.Web/Components/Pages/Admin.razor; Components/Shared/UploadConfirmationDialog.razor and UploadProgressDialog.razor.
-- Application orchestration: src/Cya2.Application/Services/ImportOrchestrationService.cs, ImportUploadValidator.cs, ImportPreviewStore.cs, ImportUploadOptions.cs; import interfaces/results.
+- Browser/confirmation: src/Cya2.Web/Components/Pages/Admin.razor hosts Components/Administration/AdminImportActions.razor, which owns upload/rollback controls and confirmation/progress coordination; Components/Shared/UploadConfirmationDialog.razor and UploadProgressDialog.razor render the shared dialogs.
+- Application orchestration: src/Cya2.Application/Imports/ImportOrchestrationService.cs, ImportUploadValidator.cs, ImportPreviewStore.cs, ImportUploadOptions.cs; import interfaces/results in the same feature folder.
 - Background lifecycle: src/Cya2.Web/Services/Imports/ImportWorkQueue.cs, ImportProgressService.cs, ImportRetentionCleanupService.cs; ImportProgressController and UploadController.
 - Parsing/consolidation: src/Cya2.Infrastructure/Services/DonationImportProcessor.cs; src/Cya2.Core/Services/DonationDuplicateClassifier.cs and DonorIdentityResolver.cs.
 - Persistence: src/Cya2.Infrastructure/Repositories/DonationRepository.cs and DonationRepository.Identity.cs; source DTOs and canonical write models.
@@ -203,7 +203,7 @@ Phases may be split into small buildable commits. Keep ID-based intern schema, w
 
 - Use synthetic workbooks and fake persistence for parser/projector measurements; use disposable loopback-only MySQL for actual repository/transaction measurements as documented in DATABASE_TESTS.md.
 - Never load application user secrets, normal connection strings, or real donor files. Do not start the runnable application against the user's database to establish a baseline.
-- Reuse suitable existing measurement artifacts; discover benchmarks before generating new .NET ones. New benchmarks must call the actual production path. If repository profiling needs a unit-test target, use an explicit disposable-database fixture with a fully qualified test name.
+- No benchmark project is currently retained. Create a focused benchmark only when a specific measurement is needed, and call the actual production path. If repository profiling needs a unit-test target, use an explicit disposable-database fixture with a fully qualified test name.
 - Freeze successful performance workloads/setup; remeasure the same target with the same collection type and synthetic distribution. Requirements-changing regression tests are separate from frozen performance artifacts.
 - Record parse/validation time, allocations/peak memory where available, retained payload/evidence bytes, queue wait, command count, donor/contact/frequency time, staging time, transaction/backup/commit time, and cache-ready time. Do not compare instrumentation wall time to uninstrumented benchmark time as a speedup.
 - Vary retained history independently of incoming size, source-ID donor count, contact-expanded duplicates, intern distribution, and affected-group count. Include a normal-year upload and maximum permitted upload. Do not invent percentage improvement targets before the baseline.
@@ -234,7 +234,7 @@ Update in the same implementation phases as behavior:
 
 - .github/copilot-instructions.md: ID-based intern lookup, non-login lifecycle, and current-state projection/source-evidence distinction; do not retain obsolete name-lookup or blank-clears-contact guidance.
 - docs/IMPORT_SAFETY.md: strict IDs, anonymous sanitization, standard-year replacement, confirmation, contact fallback, affected-history frequency, snapshot/evidence publication.
-- docs/CACHE_ARCHITECTURE.md and src/Cya2.Web/docs/CACHE_ARCHITECTURE.md: ID-based keys/scopes, mapping invalidation, post-publication notification/rebuild behavior.
+- docs/CACHE_ARCHITECTURE.md: canonical cache contract, including Web/Admin behavior, ID-based keys/scopes, mapping invalidation, and post-publication notification/rebuild behavior.
 - src/Cya2.Web/docs/INTERN_ACCOUNT_BEHAVIOR.md and related source comments: source-ID recipients, ordinary account access, no login/email requirement, no accounting data.
 - docs/AUDIT_OPERATIONS.md, docs/DATABASE_TESTS.md, and docs/PRODUCTION_REVIEW.md: new acceptance evidence and remaining limits without claiming unexecuted tests passed.
 - Any CSS/UI changes must follow src/Cya2.Web/docs/CSS-STYLE-GUIDE.md and RADZEN_OVERIDES.md.

@@ -4,6 +4,8 @@
 
 Identify potentially unnecessary memory use during uploads and normal idle operation. This document records investigation targets, not confirmed defects or an implementation plan.
 
+**Benchmark retirement (2026-12-01):** All three benchmark projects and their generated artifacts were removed at the owner's request. Measurements below are historical investigation notes, not a maintained or rerunnable benchmark suite. Create a new focused benchmark only if a concrete measurement is needed.
+
 No upload limits, cache budgets, application behavior, or production GC settings are changed by this document. The previously discussed 4,000 KB file limit and 300 MiB processing allowance are not implemented or validated.
 
 Preserve existing uncommitted changes. Use synthetic data only. Do not start the application against its configured database, initialize a database, run Docker, or perform rollback/provider simulations without separate user direction. Those simulations remain reserved for the user.
@@ -12,7 +14,7 @@ Preserve existing uncommitted changes. Use synthetic data only. Do not start the
 
 The agreed chronological gift-pattern and targeted publication completion is implemented; see `DONATION_FREQUENCY.md`. The implementation removes standard publication's all-affected history/change lists and repeated per-gift classification. It probes affected donor/fund prefixes for a proven Monthly checkpoint with full twelve-month context, or replays only the unresolved affected group from its beginning. Group/history/change buffers are bounded at 64/500/500 rows; the active group's rolling twelve-month gift queue remains density-dependent. Contact evidence projection and the incoming serialized evidence/write-model array were not redesigned.
 
-Saved `BenchmarkSuite3` artifacts were inspected first. Fresh before/after runs then used the same unchanged `DonationFrequencyBenchmarks.CurrentFrequency` and `LatestGift`, the same 60/240 monthly synthetic gifts, ShortRun configuration, and CPU profiler. Neither run accessed a database or started the configured application. The earlier saved artifact's different timings are not substituted for the freshly collected baseline.
+During the investigation, saved artifacts from the now-retired frequency benchmark were inspected first. Fresh before/after runs then used the same unchanged `CurrentFrequency` and `LatestGift` workloads, the same 60/240 monthly synthetic gifts, ShortRun configuration, and CPU profiler. Neither run accessed a database or started the configured application. The earlier saved artifact's different timings are not substituted for that comparison's freshly collected baseline.
 
 Each timing cell below is **mean / reported error / standard deviation**, in microseconds. Delta refers to mean time only; these short profiled runs have broad error estimates and are not production upload speedup claims.
 
@@ -40,9 +42,9 @@ These observations are not synchronized heap measurements. Plan-level usage and 
 
 ### Recovered synthetic benchmark evidence
 
-The existing `BenchmarkSuite1/DonationPreviewValidationBenchmarks.cs` uses a 2,000-row synthetic donation workbook and calls the real `ImportOrchestrationService.PreviewAsync`. It uses synthetic administrator authorization, the actual validator and donation workbook reader, and immediate in-memory preview cleanup. Publication processors throw if invoked. The workload is database-free.
+The retired preview benchmark used a 2,000-row synthetic donation workbook and called the real `ImportOrchestrationService.PreviewAsync`. It used synthetic administrator authorization, the actual validator and donation workbook reader, and immediate in-memory preview cleanup. Publication processors threw if invoked. The workload was database-free.
 
-The source declares `CPUUsageDiagnoser`, not BenchmarkDotNet `MemoryDiagnoser`. Saved run logs nevertheless show `DotNetObjectAllocDiagnoser` collection. Both saved runs completed; the later run could not automatically open its diagnostic session in Visual Studio.
+The source declared `CPUUsageDiagnoser`, not BenchmarkDotNet `MemoryDiagnoser`. Saved run logs nevertheless showed `DotNetObjectAllocDiagnoser` collection. Both saved runs completed; the later run could not automatically open its diagnostic session in Visual Studio.
 
 Recovered diagnostic samples from the later run:
 
@@ -57,16 +59,7 @@ Both methods use the same synthetic donation workbook. Only the donation preview
 
 The recovered trace reports approximately 991.41 MB cumulatively allocated across repeated executions and both benchmark processes. Strings, EPPlus address/range objects, and byte buffers dominate reported allocations. This total includes benchmark lifecycle activity and is not per upload. The recovered raw ETL did not expose a usable requested string-allocation backtrace or counter series.
 
-Artifacts are under:
-
-`BenchmarkSuite1/bin/Release/net10.0/BenchmarkDotNet.Artifacts/`
-
-Relevant saved logs:
-
-- `DonationPreviewValidationBenchmarks-20261116-162957.log`
-- `DonationPreviewValidationBenchmarks-20261116-221748.log`
-
-The later run overwrote the shared summary reports; the earlier log preserves its own results. The recovered later ETL is approximately 4.96 GiB on disk. Trace size is not application RAM use.
+The retired preview suite's logs were dated 2026-11-16. The later run overwrote the shared summary reports; the earlier log preserved its own results. The recovered later ETL was approximately 4.96 GiB on disk. Those generated logs/traces are no longer retained. Trace size was not application RAM use.
 
 ## Upload investigation targets
 
@@ -85,11 +78,11 @@ The processor reads canonical validation results, builds a complete `CanonicalDo
 - Whether bounded batches or shorter object lifetimes could reduce overlap while preserving validation-before-publication, atomicity, and source evidence.
 - Duplicate/error report size for unusually repetitive or invalid synthetic inputs.
 
-Do not remove required evidence or weaken publication safety to reduce RAM. Publication is not covered by the existing preview benchmark.
+Do not remove required evidence or weaken publication safety to reduce RAM. Publication was not covered by the retired preview benchmark.
 
 ### 2. Expanded workbook and parsing allocations
 
-**Sources:** `src/Cya2.Infrastructure/Services/DonationWorkbookReader.cs` and `src/Cya2.Application/Services/ImportUploadValidator.cs`.
+**Sources:** `src/Cya2.Infrastructure/Services/DonationWorkbookReader.cs` and `src/Cya2.Application/Imports/ImportUploadValidator.cs`.
 
 **Evidence:** EPPlus objects, strings, and buffers account for substantial recovered allocation volume.
 
@@ -115,7 +108,7 @@ Donation preview and publication parse separately. This increases cumulative wor
 - Whether obsolete generations remain referenced by pages or in-flight loads.
 - Whether multiple rebuilds materialize equivalent data concurrently.
 
-Preserve automatic financial-summary regeneration, accounts-overview behavior, domain-aware invalidation, and authorization checks. If caching behavior is changed later, update `src/Cya2.Web/docs/CACHE_ARCHITECTURE.md`.
+Preserve automatic financial-summary regeneration, accounts-overview behavior, domain-aware invalidation, and authorization checks. If caching behavior is changed later, update [the canonical cache architecture](CACHE_ARCHITECTURE.md).
 
 ### 4. Independent admission budgets and operation overlap
 
@@ -137,7 +130,7 @@ The inspected admission checks do not reserve expanded-workbook or process-memor
 
 ### 5. Temporary compressed-file buffers
 
-**Source:** `src/Cya2.Application/Services/ImportUploadValidator.cs`.
+**Source:** `src/Cya2.Application/Imports/ImportUploadValidator.cs`.
 
 The validator grows a `MemoryStream`, then calls `ToArray()`. The stream backing buffer and returned byte array temporarily coexist, along with a read buffer.
 
@@ -150,9 +143,9 @@ The validator grows a `MemoryStream`, then calls `ToArray()`. The stream backing
 **Sources:**
 
 - `src/Cya2.Application/Extensions/ServiceCollectionExtensions.cs`
-- `src/Cya2.Application/Services/AuthoritativeDataCaches.cs`
-- `src/Cya2.Application/Services/UserOverflowCoverageCaches.cs`
-- `src/Cya2.Application/Models/AuthoritativeCacheModels.cs`
+- `src/Cya2.Application/Caching/AuthoritativeDataCaches.cs`
+- `src/Cya2.Application/Caching/UserOverflowCoverageCaches.cs`
+- `src/Cya2.Application/Caching/AuthoritativeCacheModels.cs`
 - Summary and presentation cache implementations.
 
 Multiple cache families are singleton services. `DonationDataCache` has an estimated 64 MiB budget and 64-entry cap; this is a ceiling, not a reservation or current usage. The inspected user donation overflow cache has a 256-key cap, but no byte budget. Entry count alone does not bound retained row volume.
@@ -174,13 +167,13 @@ Source inspection confirmed that central warmup hydrated contacts for all donors
 
 This change applies to central startup, database-recovery, and post-update rebuilding only. Existing default/selected-account and non-admin 4–5-account precaching remains unchanged, as do user-facing donor/donation hydration and contacts already loaded by those paths. No cache budgets, expiration policies, financial-summary/overview behavior, authorization rules, or database-unavailable startup behavior were changed.
 
-A separate database-free synthetic workload, `BenchmarkSuite2/MissingGiftContactWarmupBenchmarks.cs`, exercises the real warmup with 1,000 donors and either zero or 100 warning donors. Its pre-change allocation trace identifies `DonorContactHydrationService.JoinContactValues` among major allocation sites. The trace's approximately 489.78 MB total covers repeated benchmark execution across both cases, not per-operation allocation or retained memory. This workload is separate from the frozen upload-preview benchmark.
+A separate, now-retired database-free synthetic workload exercised the real warmup with 1,000 donors and either zero or 100 warning donors. Its pre-change allocation trace identified `DonorContactHydrationService.JoinContactValues` among major allocation sites. The trace's approximately 489.78 MB total covered repeated benchmark execution across both cases, not per-operation allocation or retained memory. This workload was separate from the retired upload-preview benchmark.
 
 Seven targeted regression tests were added in `tests/Cya2.Application.Tests/MissingGiftContactWarmupTests.cs`. Two Visual Studio test-run attempts found no matching tests; none executed. Post-change measurement and successful regression validation remain pending. No retained-heap or working-set reduction has been established, and no application/database or rollback simulations were run for this change. Contact-generation cleanup remains an investigation target below; no stale-generation fencing or eviction redesign was implemented.
 
 ### 2. Donor-contact cache generation cleanup
 
-**Source:** `src/Cya2.Application/Services/DonorContactCache.cs`.
+**Source:** `src/Cya2.Application/Caching/DonorContactCache.cs`.
 
 This cache stores arrays by donor ID and generation. Its local implementation has no eviction or expiration policy, only `InvalidateAll()`.
 
@@ -224,8 +217,8 @@ Do not add forced production GC as a remedy.
 
 ## Measurement approach
 
-1. Inspect and reuse saved artifacts before collecting again.
-2. Reuse the existing frozen synthetic preview benchmark for comparable preview allocation measurements. Do not modify its workload/setup or create a duplicate project.
+1. Use the historical findings above as context, not as a current measured baseline; the retired benchmark sources and generated artifacts are no longer retained.
+2. Create a new focused synthetic benchmark only if needed for a concrete investigation. Exercise the actual production entry point with synthetic data and no configured application database.
 3. For idle retention, compare controlled states: cold idle, warmed navigation, connected idle, and idle after circuit cleanup. Record elapsed time and active circuits.
 4. For upload peaks, correlate memory with validation, parsing, publication, cache rebuild, and post-completion phases. Existing preview measurements do not cover the latter phases.
 5. Capture both allocation and retention/process metrics: allocated bytes, live managed heap, committed heap, LOH/fragmentation, GC counts/pauses, working set, and private bytes where available. Record unavailable metrics explicitly.

@@ -121,31 +121,30 @@ The implementation includes tests for:
 Authentication uses the `cya2.auth` cookie with the following policy:
 
 - Absolute lifetime: **four hours**.
+- Idle lifetime: **15 minutes**, with a warning and countdown after **14 minutes**.
 - Sliding expiration: **disabled**.
 - Google login challenge: expires after four hours.
 - `IsPersistent`: **false**.
 - Cookie security: HttpOnly, Secure, and SameSite=Lax.
 
-The non-persistent setting means closing the browser does not preserve the authentication cookie.
+The cookie is a browser-session cookie, not a persistent cookie. Browser session-restore features may retain it; closing a tab or browser is not a reliable security expiry mechanism. The server independently enforces idle and absolute expiry.
 
-### Browser-session resume
+### Activity and timeout behavior
 
-While the browser remains open, the application preserves limited UI context through `sessionStorage` when reauthentication is required:
+Trusted clicks/taps, keyboard input, wheel scrolling and touch gestures count as activity. Programmatic scrolling, status/progress polling, cache warmup and running jobs do not. Activity reports are batched at up to one per ten seconds and sent to an authenticated, antiforgery-protected endpoint. The server records receipt time; a client clock or late report cannot revive an expired session or extend the four-hour maximum.
 
-- Current local route.
-- Selected account/fund.
-- Selected date range.
-- Selected date-range preset.
+All tabs sharing the app cookie share one server-side session. Activity in any tab keeps it active. Separate browser/device sessions have distinct session identifiers and are not signed out by this session's expiry or logout. Tabs exchange only activity/logout notifications through local storage, never credentials, session identifiers, account selections or financial data. If notifications are unavailable, server-side checks remain authoritative.
 
-The stored state is validated before use and is consumed after restoration. The application does not store the following in browser storage:
+The warning offers **Stay signed in** and **Logout**. Ordinary activity or Stay signed in renews the idle deadline only. At the absolute four-hour limit the session cannot be extended. At expiry:
 
-- Authentication tokens.
-- Donor data.
-- Uploaded files.
-- Workbook contents.
-- Import identifiers.
+- HTTP cookie validation rejects further authenticated requests, and a circuit handler blocks further authenticated interactive invocations. Neither check records activity.
+- Browser status checks run every 30 seconds without renewing the deadline; the countdown checks elapsed wall time every second. Suspended/restored tabs recheck server state before trusting a stale deadline, so activity in another tab is respected. Protected content is hidden while an elapsed deadline is checked, and removed on confirmed expiry or an offline elapsed deadline.
+- The browser visits the outage-independent logout endpoint, which revokes the server session and clears the app cookie. Other active tabs receive a logout notification; disconnected tabs are rejected when they reconnect or next contact the server.
+- The signed-out page explains inactivity or absolute expiry and requires an explicit **Sign in** action. It does not automatically start Google login. Google itself is not signed out and may not require a password again.
+- Selected account/date preferences and old tab resume state are cleared; the previous route/account/date is no longer automatically restored after timeout. Preference caches are currently per-user, so clearing them can reset preferences on another device without ending that device's authentication.
+- Already accepted imports/rollbacks are not cancelled by timeout or logout. In-flight server work may finish; authentication is checked again for subsequent requests or interactive invocations. Sign in again to inspect results. Exports already delivered to a client cannot be withdrawn.
 
-Because `sessionStorage` is scoped to the browser tab/session, closing the browser clears the resume state. A new browser session starts at the normal Home/Admin entry point.
+`BrowserSessionStore` keeps server-generated session identifiers, user IDs, last activity and absolute expiry in process memory. A 15-second sweep expires sessions and clears preferences even without an active browser; request/circuit checks enforce the exact deadline independently of that sweep. Ended sessions remain non-renewable until their short retention ends (15 minutes beyond absolute expiry). A process restart loses this registry and requires users to sign in again; cookies from before this policy also require sign-in. This follows the application's single-worker constraint, not a distributed-session design.
 
 ### Current user and role revalidation
 
@@ -162,7 +161,7 @@ The application revalidates the current database user and role before:
 
 A missing user record is treated as revoked. An Admin or Viewer role is determined from the current database `AuthLevel` value rather than from a stale claim.
 
-An active Blazor circuit also revalidates the current user every minute. If the user has been deleted, or an Admin has been downgraded, the browser resume state is cleared and the user is sent through the login challenge again.
+An active Blazor circuit also revalidates the current user every minute. If the user has been deleted or their role has changed, the server session is revoked and the user is sent to the signed-out flow, with no automatic Google challenge. User-store failures are logged and retried, but do not bypass idle or absolute expiry.
 
 ### Account-level authorization
 
@@ -181,14 +180,24 @@ The current implementation uses two levels of enforcement:
 1. **Immediate checks:** Sensitive account selection and account-specific reads revalidate against the database before use.
 2. **Active-session polling:** An interactive session monitor checks initially and at one-minute intervals; transient user-store failures are retried. Browser execution and reconnect behavior remain acceptance items (A08).
 
-The intended session UX after deletion/Admin downgrade is listed below, but must be implemented/verified in A08/B02 rather than assumed from service-level authorization tests:
+The implemented session UX after deletion or a role change still needs deployed browser acceptance in A08/B02:
 
 - The session is treated as revoked.
 - Browser-session resume state is cleared.
-- The user is redirected through the login challenge.
-- Reauthentication is required.
+- The user is redirected to the signed-out flow.
+- An explicit sign-in action and reauthentication are required.
 
 ### Tests and validation
+
+Server-side session, cookie/HTTP and circuit tests exercise idle boundaries, non-renewing polling, antiforgery-protected activity, cross-session isolation, logout revocation and the absolute limit. JavaScript tests use a simulated browser environment for warnings, trusted input, cross-tab notifications, sleep/offline handling and the four-hour cap; they do not replace real-browser acceptance.
+
+Run the Web test project normally and, with Node.js 22+ (or Visual Studio's bundled Node), run:
+
+```powershell
+node --test tests\Cya2.Web.Tests\JavaScript\session-timeout.test.cjs
+```
+
+The development CI build runs both suites. Verify real Google callbacks, multiple tabs, browser sleep/back navigation, offline/reconnect, warning accessibility and accepted-job completion in the deployed test environment before closing A08.
 
 Focused authorization tests cover:
 
@@ -207,5 +216,5 @@ Historical validation at the time of this implementation (not the current suite 
 
 ## Related documentation
 
-- `docs/SECURE_DEPLOYMENT_TODO.md` - completion checklist.
+- [Production review and consolidated backlog](PRODUCTION_REVIEW.md) - engineering, pre-live acceptance, and ongoing operations.
 - `docs/CACHE_ARCHITECTURE.md` - cache sharing, invalidation, and lifetime guidance.
