@@ -1,0 +1,111 @@
+@using Cya2.Application.DTOs
+@inject IStringLocalizer<Resource> Localizer
+@inject TooltipService TooltipService
+
+<RadzenStack Orientation="Orientation.Vertical" Class="home-summary-card-column home-fixed-summary-stack">
+    <RadzenCard Style="height: 100%;">
+        <RadzenText TextStyle="TextStyle.H5">@Title</RadzenText>
+        <RadzenText TextStyle="TextStyle.Subtitle2">@Summary.Period</RadzenText>
+
+        <RadzenStack Gap="0.25rem" Class="mt-2">
+            <div class="d-flex justify-content-between align-items-center">
+                <RadzenText TextStyle="TextStyle.Body1">@Localizer["StartingBalance"]</RadzenText>
+                <div class="@ValueAlignmentClass">
+                <RadzenText TextStyle="TextStyle.Body1">
+                    <span class="fw-bold">
+                        @Math.Abs(Summary.StartingBalance).ToString("C", CultureInfo.CurrentCulture)
+                        @(Summary.StartingBalance < 0 ? $" {Localizer["Deficit"]}" : "")
+                    </span>
+                </RadzenText>
+                </div>
+            </div>
+
+            <hr class="my-2" />
+            <div class="d-flex justify-content-between">
+                <RadzenText TextStyle="TextStyle.Body1">@Localizer["Donations"]</RadzenText>
+                <div class="@ValueAlignmentClass"><RadzenText TextStyle="TextStyle.Body1"><span class="fw-bold">@Summary.TotalDonations.ToString("C", CultureInfo.CurrentCulture)</span></RadzenText></div>
+            </div>
+
+            @if (Summary.SeparateSubfundTotals.Any())
+            {
+                <div class="home-donation-subtotals">
+                    <div class="@SubtotalRowClass">
+                        <RadzenText TextStyle="TextStyle.Body2"><AccountTooltipLabel Label="@Localizer["PrimaryAccount"]" AccountName="@AccountName" /></RadzenText>
+                        <div class="@ValueAlignmentClass"><RadzenText TextStyle="TextStyle.Body2"><span class="fw-bold">@Summary.PrimaryDonations.ToString("C", CultureInfo.CurrentCulture)</span></RadzenText></div>
+                    </div>
+                    @foreach (var subfund in Summary.SeparateSubfundTotals)
+                    {
+                        <div class="@SubtotalRowClass">
+                            <RadzenText TextStyle="TextStyle.Body2"><AccountTooltipLabel Label="@Localizer["SubAccount"]" AccountName="@subfund.Key" /></RadzenText>
+                            <div class="@ValueAlignmentClass"><RadzenText TextStyle="TextStyle.Body2"><span class="fw-bold">@subfund.Value.ToString("C", CultureInfo.CurrentCulture)</span></RadzenText></div>
+                        </div>
+                    }
+                </div>
+            }
+
+            <hr class="my-2" />
+            @if (!IsInternAccount)
+            {
+                <div class="d-flex justify-content-between">
+                    <RadzenText TextStyle="TextStyle.Body1">@Localizer["Expenses"]</RadzenText>
+                    <div class="@ValueAlignmentClass"><RadzenText TextStyle="TextStyle.Body1"><span class="fw-bold">@Summary.TotalExpenses.ToString("C", CultureInfo.CurrentCulture)</span></RadzenText></div>
+                </div>
+                <hr class="my-2" />
+            }
+
+            <div class="d-flex justify-content-between">
+                <RadzenText TextStyle="TextStyle.Body1">
+                    <span @ref="overheadElement" @onmouseenter="ShowOverheadTooltip" @onmouseleave="CloseOverheadTooltip">
+                        @Localizer["Overhead"] <i class="bi bi-info-circle overhead-tooltip-indicator" aria-hidden="true"></i>
+                    </span>
+                </RadzenText>
+                <div class="@ValueAlignmentClass"><RadzenText TextStyle="TextStyle.Body1"><span class="fw-bold">@Summary.TotalOverhead.ToString("C", CultureInfo.CurrentCulture)</span></RadzenText></div>
+            </div>
+
+            <hr class="my-2" />
+            @if (!IsInternAccount)
+            {
+                <div class="d-flex justify-content-between">
+                    <RadzenText TextStyle="TextStyle.Body1">@Localizer["InternalTransfers"]</RadzenText>
+                    <div class="@ValueAlignmentClass"><RadzenText TextStyle="TextStyle.Body1"><span class="fw-bold">@Summary.InternalTransfers.ToString("C", CultureInfo.CurrentCulture)</span></RadzenText></div>
+                </div>
+                <hr class="my-2" />
+                <div class="d-flex justify-content-between align-items-center">
+                    <RadzenText TextStyle="TextStyle.Subtitle1">@BalanceLabel</RadzenText>
+                    <div class="@ValueAlignmentClass">
+                    <RadzenText TextStyle="TextStyle.Subtitle1">
+                        <span class="fw-bold" style="font-size:1.1em;">
+                            @Math.Abs(Summary.Balance).ToString("C", CultureInfo.CurrentCulture)
+                            @(Summary.Balance < 0 ? $" {Localizer["Deficit"]}" : "")
+                        </span>
+                    </RadzenText>
+                    </div>
+                </div>
+            }
+        </RadzenStack>
+    </RadzenCard>
+</RadzenStack>
+
+@code {
+    [Parameter, EditorRequired] public FinancialSummaryDto Summary { get; set; } = new();
+    [Parameter, EditorRequired] public string Title { get; set; } = string.Empty;
+    [Parameter, EditorRequired] public string BalanceLabel { get; set; } = string.Empty;
+    [Parameter] public string AccountName { get; set; } = string.Empty;
+    [Parameter] public bool IsInternAccount { get; set; }
+    [Parameter] public bool CompactSubtotals { get; set; }
+
+    private ElementReference overheadElement;
+    private string? ValueAlignmentClass => CompactSubtotals ? null : "text-end";
+    private string SubtotalRowClass => CompactSubtotals
+        ? "home-donation-subtotal-row d-flex justify-content-between"
+        : "d-flex justify-content-between";
+
+    private void ShowOverheadTooltip() => TooltipService.Open(overheadElement, "This number is an estimate.", new TooltipOptions
+    {
+        Position = TooltipPosition.Bottom,
+        Duration = 10000,
+        CssClass = "tooltip-information"
+    });
+
+    private void CloseOverheadTooltip() => TooltipService.Close();
+}

@@ -1,0 +1,10 @@
+.session-warning {
+    border: 0;
+    border-radius: 0.5rem;
+    padding: 1.5rem;
+    max-width: min(30rem, 90vw);
+}
+
+.session-warning::backdrop {
+    background: rgb(0 0 0 / 60%);
+}

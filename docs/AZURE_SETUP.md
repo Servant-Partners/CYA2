@@ -4,7 +4,7 @@ This guide covers a **test deployment**, not approval for production use or migr
 
 Use a separate, clearly identified test app and empty test database, even when using a production Azure subscription or server. Do not initialize, overwrite, or load test data into a database used by another application or for real operations. Use synthetic data for testing. Production use requires separate security, recovery, data reconciliation, and operational approval.
 
-The repository schema runner creates the application tables for a fresh database; the web application does not initialize them. Related documentation: [local testing setup](LOCAL_SETUP.md), [database tests](DATABASE_TESTS.md), and [cache architecture](../src/Cya2.Web/docs/CACHE_ARCHITECTURE.md).
+The repository schema runner creates the application tables for a fresh database; the web application does not initialize them. Related documentation: [local testing setup](LOCAL_SETUP.md), [database tests](DATABASE_TESTS.md), and [cache architecture](CACHE_ARCHITECTURE.md).
 
 ## 1. Decisions and prerequisites
 

@@ -51,7 +51,6 @@ Use scoped CSS for **component-local styling** that should not leak globally.
 Current examples:
 - `Components/Layout/NavMenu.razor.css`
 - `Components/Layout/MainLayout.razor.css`
-- `Components/Shared/ConfirmDialog.razor.css`
 
 ### 5) Inline styles (`Style="..."`, `<style>` in `.razor`)
 Allowed when necessary, especially for Radzen behavior and stability.

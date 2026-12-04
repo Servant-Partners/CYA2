@@ -294,115 +294,47 @@ public sealed class UserManagementAuthorizationTests
         Assert.Equal(0, repositories.AccessRevokes);
     }
 
-    [Fact]
-    public async Task CreatingInternLogin_IsRejectedWithoutInvalidatingCaches()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CreatingInternLogin_IsRejectedWithoutMutationsOrCacheInvalidation(bool reuseExistingInternAccount)
     {
         var repositories = new RecordingRepositories();
         var cacheInvalidator = new RecordingCacheInvalidator();
         var service = CreateService(repositories, new FakeAdminAuthorizationContext(isAdmin: true), cacheInvalidator);
 
-        var result = await service.CreateAdminUserAsync("Test Intern", "intern@scene8.net", "Intern", []);
-
-        Assert.False(result.IsSuccess);
-        Assert.Empty(cacheInvalidator.InvalidatedDomains);
-    }
-
-    [Fact]
-    public async Task CreatingInternLogin_DoesNotCreateAccount()
-    {
-        var repositories = new RecordingRepositories();
-        var service = CreateService(repositories, isAdmin: true);
-
-        var result = await service.CreateAdminUserAsync("Test Intern", "intern@scene8.net", "Intern", []);
-
-        Assert.False(result.IsSuccess);
-        Assert.Null(repositories.Accounts.AddedAccount);
-    }
-
-    [Fact]
-    public async Task CreatingIntern_WithExistingDesignationRequiresReuseConfirmation()
-    {
-        var repositories = new RecordingRepositories();
-        repositories.Accounts.ExistingByFund = new Account { AccountId = 12, Fund = "Intern: Test Intern", AccountNumber = "INT-12" };
-        var service = CreateService(repositories, isAdmin: true);
-
-        var result = await service.CreateAdminUserAsync("Test Intern", "intern@scene8.net", "Intern", []);
+        var result = await service.CreateAdminUserAsync("Test Intern", "intern@scene8.net", "Intern", [], reuseExistingInternAccount);
 
         Assert.False(result.IsSuccess);
         Assert.False(result.RequiresInternAccountReuse);
         Assert.Equal(0, repositories.UserAdds);
-    }
-
-    [Fact]
-    public async Task CreatingIntern_WithConfirmedExistingDesignationReusesAccount()
-    {
-        var repositories = new RecordingRepositories();
-        repositories.Accounts.ExistingByFund = new Account { AccountId = 12, Fund = "Intern: Test Intern", AccountNumber = "INT-12" };
-        var service = CreateService(repositories, isAdmin: true);
-
-        var result = await service.CreateAdminUserAsync("Test Intern", "intern@scene8.net", "Intern", [], reuseExistingInternAccount: true);
-
-        Assert.False(result.IsSuccess);
+        Assert.Equal(0, repositories.AccessGrants);
         Assert.Null(repositories.Accounts.AddedAccount);
-        Assert.Equal(0, repositories.AccountAccess.AccessGrants);
-    }
-
-    [Fact]
-    public async Task RenamingIntern_RenamesLinkedInternAccount()
-    {
-        var repositories = new RecordingRepositories();
-        repositories.Users.UserById = new User { Id = 3, Name = "Original Intern", Email = "intern@scene8.net", AuthLevel = "Intern" };
-        repositories.AccountAccess.UserAccounts.Add(new Account { AccountId = 12, Fund = "Intern: Original Intern", AccountNumber = "INT-3" });
-        var invalidator = new RecordingCacheInvalidator();
-        var service = CreateService(repositories, new FakeAdminAuthorizationContext(isAdmin: true), invalidator);
-
-        var result = await service.UpdateAdminUserAsync(new AdminUserUpdateDto { UserId = 3, Name = "Renamed Intern" });
-
-        Assert.True(result.IsSuccess);
-        Assert.Equal("Intern: Renamed Intern", repositories.Accounts.UpdatedAccount!.Fund);
-        Assert.Contains(CacheDataDomains.Authorization | CacheDataDomains.AccountMetadata, invalidator.InvalidatedDomains);
+        Assert.Empty(cacheInvalidator.InvalidatedDomains);
     }
 
     [Theory]
-    [InlineData("User")]
-    [InlineData("Viewer")]
-    [InlineData("Admin")]
-    public async Task ChangingInternRole_IsRejectedWithoutPartialChanges(string role)
+    [InlineData("Intern")]
+    [InlineData("intern")]
+    public async Task UpdatingUserToRetiredInternRole_IsRejected(string role)
     {
         var repositories = new RecordingRepositories();
-        var user = new User { Id = 3, Name = "Test Intern", Email = "intern@scene8.net", AuthLevel = "Intern" };
+        var user = new User { Id = 3, Name = "Existing User", Email = "user@scene8.net", AuthLevel = "User" };
         repositories.Users.UserById = user;
-        repositories.AccountAccess.UserAccounts.Add(new Account { AccountId = 12, Fund = "Intern: Test Intern", AccountNumber = "INT-3" });
         var cacheInvalidator = new RecordingCacheInvalidator();
         var service = CreateService(repositories, new FakeAdminAuthorizationContext(isAdmin: true), cacheInvalidator);
 
         var result = await service.UpdateAdminUserAsync(new AdminUserUpdateDto { UserId = 3, Name = "Changed", Email = "changed@scene8.net", AuthLevel = role });
 
         Assert.False(result.IsSuccess);
-        Assert.Contains("new user", result.Message, StringComparison.OrdinalIgnoreCase);
-        Assert.Equal("Test Intern", user.Name);
-        Assert.Equal("intern@scene8.net", user.Email);
-        Assert.Equal("Intern", user.AuthLevel);
+        Assert.Equal("Existing User", user.Name);
+        Assert.Equal("user@scene8.net", user.Email);
+        Assert.Equal("User", user.AuthLevel);
+        Assert.Null(repositories.Administration.LastUpdate);
         Assert.Equal(0, repositories.UserUpdates);
         Assert.Equal(0, repositories.AccessRevokes);
         Assert.Equal(0, repositories.AccessGrants);
         Assert.Empty(cacheInvalidator.InvalidatedDomains);
-    }
-
-    [Fact]
-    public async Task UpdatingUserToRetiredInternRole_IsRejected()
-    {
-        var repositories = new RecordingRepositories();
-        repositories.Users.UserById = new User { Id = 3, Name = "Test Intern", Email = "intern@scene8.net", AuthLevel = "Intern" };
-        repositories.AccountAccess.UserAccounts.Add(new Account { AccountId = 12, Fund = "Intern: Test Intern", AccountNumber = "INT-3" });
-        var service = CreateService(repositories, isAdmin: true);
-
-        var result = await service.UpdateAdminUserAsync(new AdminUserUpdateDto { UserId = 3, Email = "changed@scene8.net", AuthLevel = "intern" });
-
-        Assert.False(result.IsSuccess);
-        Assert.Equal("intern@scene8.net", repositories.Users.UserById.Email);
-        Assert.Equal("Intern", repositories.Users.UserById.AuthLevel);
-        Assert.Equal(0, repositories.UserUpdates);
     }
 
     [Fact]
@@ -508,18 +440,10 @@ public sealed class UserManagementAuthorizationTests
         public async Task<UserAdministrationResult> CreateAsync(CreateUserCommand command)
         {
             if (ForcedStatus is { } status) return new(status);
+            if (command.AuthLevel is not ("User" or "Viewer" or "Admin")) return new(UserAdministrationStatus.InvalidAccount);
             if (await repositories.Users.ExistsAsync(command.Email)) return new(UserAdministrationStatus.DuplicateEmail);
-            var intern = command.AuthLevel.Equals("Intern", StringComparison.OrdinalIgnoreCase);
-            var fund = "Intern: " + command.Name;
-            var account = intern ? await repositories.Accounts.GetByFundAsync(fund) : null;
-            if (account is not null && !command.ReuseInternAccount) return new(UserAdministrationStatus.InternReuseRequired);
-            var user = await repositories.Users.AddAsync(new User("", command.Email, command.Name, "en-US", command.AuthLevel, null));
-            if (intern)
-            {
-                account ??= await repositories.Accounts.AddAsync(new Account { Fund = fund, AccountingClass = null });
-                await repositories.AccountAccess.GrantAccessAsync(user.Id, account.AccountId);
-            }
-            return new(UserAdministrationStatus.Success, intern);
+            await repositories.Users.AddAsync(new User("", command.Email, command.Name, "en-US", command.AuthLevel, null));
+            return new(UserAdministrationStatus.Success);
         }
 
         public async Task<UserAdministrationResult> UpdateAsync(UpdateUserCommand command)
@@ -529,28 +453,17 @@ public sealed class UserManagementAuthorizationTests
             if (ForcedStatus is { } status) return new(status);
             var user = (await repositories.Users.GetByIdAsync(command.UserId))!;
             var role = string.IsNullOrWhiteSpace(command.AuthLevel) ? user.AuthLevel : command.AuthLevel;
-            if (user.IsIntern() && !role.Equals(user.AuthLevel, StringComparison.OrdinalIgnoreCase))
-                return new(UserAdministrationStatus.InternRoleChange);
+            if (role is not ("User" or "Viewer" or "Admin")) return new(UserAdministrationStatus.InvalidAccount);
             if (!string.IsNullOrWhiteSpace(command.Email) && !command.Email.Equals(user.Email, StringComparison.OrdinalIgnoreCase))
             {
                 var existing = await repositories.Users.GetByEmailAsync(command.Email);
                 if (existing is not null && existing.Id != user.Id) return new(UserAdministrationStatus.DuplicateEmail);
             }
-            var intern = role.Equals("Intern", StringComparison.OrdinalIgnoreCase);
-            if (intern && !string.IsNullOrWhiteSpace(command.Name))
-            {
-                var linked = repositories.AccountAccess.UserAccounts.FirstOrDefault();
-                if (linked is not null)
-                {
-                    linked.Fund = "Intern: " + command.Name.Trim();
-                    await repositories.Accounts.UpdateAsync(linked);
-                }
-            }
             if (!string.IsNullOrWhiteSpace(command.Name)) user.Name = command.Name.Trim();
             if (!string.IsNullOrWhiteSpace(command.Email)) user.Email = command.Email.Trim();
-            if (!user.IsIntern() && !string.IsNullOrWhiteSpace(command.AuthLevel)) user.AuthLevel = command.AuthLevel.Trim();
+            user.AuthLevel = role;
             await repositories.Users.UpdateAsync(user);
-            return new(UserAdministrationStatus.Success, intern);
+            return new(UserAdministrationStatus.Success);
         }
 
         public async Task<UserAdministrationResult> DeleteAsync(int actorId, int userId)
@@ -613,8 +526,6 @@ public sealed class UserManagementAuthorizationTests
     private sealed class RecordingAccountRepository : IAccountRepository
     {
         public Account? AddedAccount { get; private set; }
-        public Account? ExistingByFund { get; set; }
-        public Account? UpdatedAccount { get; private set; }
 
         public Task<Account?> GetByIdAsync(int id) => Task.FromResult<Account?>(null);
         public Task<List<Account>> GetAllAsync() => Task.FromResult(new List<Account>());
@@ -624,16 +535,11 @@ public sealed class UserManagementAuthorizationTests
             entity.AccountId = 4;
             return Task.FromResult(entity);
         }
-        public Task<Account> UpdateAsync(Account entity)
-        {
-            UpdatedAccount = entity;
-            return Task.FromResult(entity);
-        }
+        public Task<Account> UpdateAsync(Account entity) => Task.FromResult(entity);
         public Task DeleteAsync(int id) => Task.CompletedTask;
         public Task<bool> ExistsAsync(int id) => Task.FromResult(false);
         public Task<Account?> GetByFundCodeAsync(string fundCode) => Task.FromResult<Account?>(null);
-        public Task<Account?> GetByFundAsync(string fund) => Task.FromResult(
-            string.Equals(ExistingByFund?.Fund, fund, StringComparison.OrdinalIgnoreCase) ? ExistingByFund : null);
+        public Task<Account?> GetByFundAsync(string fund) => Task.FromResult<Account?>(null);
         public Task<Account?> GetByAccountNumberAsync(string accountNumber) => Task.FromResult<Account?>(null);
         public Task<List<Account>> GetByUserIdAsync(string userId) => Task.FromResult(new List<Account>());
         public Task<bool> ValidateUserAccessAsync(string userId, string fund) => Task.FromResult(false);

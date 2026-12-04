@@ -171,6 +171,7 @@ public sealed class HealthEndpointTests
             new Claim(ClaimTypes.NameIdentifier, "health-test"),
             new Claim("UserId", "7"),
             new Claim("AuthLevel", "User"),
+            new Claim(BrowserSessionStore.SessionIdClaim, host.Services.GetRequiredService<BrowserSessionStore>().Start("7", expires)),
             new Claim(SessionValidationService.ExpiresClaim, expires.ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture))
         ], scheme));
         var ticket = new AuthenticationTicket(principal, new AuthenticationProperties

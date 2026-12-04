@@ -19,19 +19,18 @@ The following areas still expose error text that is not consistently represented
 
 ### Admin page
 
-`Components/Pages/Admin.razor` still contains error paths that should be reviewed:
+`Components/Pages/Admin.razor` and `Components/Administration/AdminImportActions.razor` still contain error paths that should be reviewed:
 
 - Initialization and data-loading messages constructed with literals, including messages similar to `Error initializing admin page`, `Error loading accounts`, and `Error loading users`.
 - Exception messages appended directly to user-visible text, such as `ex.Message`.
 - Rollback availability and execution messages displayed from service-provided `ErrorMessage` values.
 - Account, fund, and staff operation messages displayed directly from service results.
 - Diagnostic text such as `Debug: LoadAllStaff exception` that should either be removed from the UI or replaced with a safe localized message and server-side logging.
-- The `UserFormModel` validation attributes still use hard-coded English messages (`Email is required`, `Please enter a valid email address`, and `Name is required`).
 - An internal `Invalid import type` exception message remains hard-coded. This is primarily diagnostic and should normally remain out of the user interface.
 
 ### Other components
 
-- `Components/App.razor` is the active router and contains both a hard-coded `Not found` title and English fallback body. The localized `Routes.razor` component is not used by App; it does not localize the active fallback.
+- `Components/App.razor` is the active router and contains both a hard-coded `Not found` title and English fallback body. Removing the unused alternate router did not localize the active fallback.
 - Review DatabaseStatus, Donations, Expenses, AccountsOverviewView, FundReferencesView and UserSettings error paths; raw exception text and English literals remain. Home chart labels/help, Admin forms, NavMenu accessibility labels and service/entity validation messages also need inventory.
 - Components that render service-generated errors should distinguish between a localized user-safe message and the underlying exception details. Exception details should generally remain in logs rather than being shown directly to users.
 
@@ -40,8 +39,7 @@ The following areas still expose error text that is not consistently represented
 1. Introduce resource keys for each user-facing Admin operation and validation message.
 2. Replace direct exception display with localized, user-safe messages while retaining the exception in structured logs.
 3. Localize rollback service result messages at the service boundary or map known service error codes to resource keys in the UI.
-4. Replace DataAnnotations literal messages with resource-backed validation messages.
-5. Review `App.razor` and other fallback/error pages for hard-coded titles and status text.
+4. Review `App.razor` and other fallback/error pages for hard-coded titles and status text.
 
 ## Scope note
 

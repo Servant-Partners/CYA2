@@ -29,7 +29,7 @@ public static class AuthenticationServiceCollectionExtensions
             options.DefaultScheme = CookieAuthenticationDefaults.AuthenticationScheme;
             if (hasValidGoogleConfig)
             {
-                options.DefaultChallengeScheme = GoogleDefaults.AuthenticationScheme;
+                options.DefaultChallengeScheme = CookieAuthenticationDefaults.AuthenticationScheme;
             }
         })
         .AddCookie(options =>
@@ -49,8 +49,9 @@ public static class AuthenticationServiceCollectionExtensions
                 {
                     var validation = context.HttpContext.RequestServices.GetRequiredService<SessionValidationService>();
                     var result = await validation.ValidateAsync(context.Principal!);
-                    if (result is SessionValidationResult.Revoked or SessionValidationResult.Expired)
+                    if (result is SessionValidationResult.Revoked or SessionValidationResult.Expired or SessionValidationResult.IdleExpired)
                     {
+                        context.HttpContext.Items["SessionEndReason"] = BrowserSessionStore.EndReason(result);
                         context.RejectPrincipal();
                         await context.HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
                     }
@@ -67,10 +68,17 @@ public static class AuthenticationServiceCollectionExtensions
                         context.Request.Path.StartsWithSegments("/health"))
                     {
                         context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                        if (context.HttpContext.Items["SessionEndReason"] is string reason)
+                            context.Response.Headers["X-Cya2-Session-End"] = reason;
                     }
                     else
                     {
-                        context.Response.Redirect(context.RedirectUri);
+                        var reason = context.HttpContext.Items["SessionEndReason"] as string;
+                        context.Response.Redirect(reason is not null
+                            ? $"/logged-out?reason={reason}"
+                            : context.Request.Cookies.ContainsKey("cya2.auth")
+                                ? "/logged-out?reason=expired"
+                                : context.RedirectUri);
                     }
 
                     return Task.CompletedTask;
@@ -235,6 +243,8 @@ internal static class GoogleAuthenticationEvents
             identity.AddClaim(new Claim("Language", language));
             identity.AddClaim(new Claim("UserId", user.Id.ToString()));
             identity.AddClaim(new Claim("UserName", user.Name ?? string.Empty));
+            var sessions = context.HttpContext.RequestServices.GetRequiredService<BrowserSessionStore>();
+            identity.AddClaim(new Claim(BrowserSessionStore.SessionIdClaim, sessions.Start(user.Id.ToString(), expires)));
 
             context.Response.Cookies.Append(
                 CookieRequestCultureProvider.DefaultCookieName,

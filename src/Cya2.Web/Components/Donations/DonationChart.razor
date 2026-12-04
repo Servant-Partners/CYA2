@@ -1,0 +1,336 @@
+@using Cya2.Application.DTOs
+@inject IStringLocalizer<Resource> Localizer
+
+            <RadzenCard Style="margin-top:0.75rem;">
+                <RadzenStack Orientation="Orientation.Vertical" Gap="0.5rem">
+                  
+
+                    <RadzenCard Style="padding:0.75rem; background:#fafafa; border:1px solid #e5e7eb;">
+                        <RadzenStack Orientation="Orientation.Horizontal" Gap="1rem" Wrap="FlexWrap.Wrap" AlignItems="AlignItems.Center">
+                            <div style="display:flex; align-items:center; gap:0.5rem;">
+                                <RadzenLabel Text=@Localizer["GraphType"] />
+                                <RadzenDropDown TValue="DonationGraphType"
+                                                Data="@donationGraphTypeOptions"
+                                                TextProperty="Text"
+                                                ValueProperty="Value"
+                                                @bind-Value="State.GraphType"
+                                                Style="width:180px;" />
+                            </div>
+                                               <div style="display:flex; align-items:center; gap:0.5rem;">
+                                <RadzenCheckBox TValue="bool" @bind-Value="State.ShowLabels" />
+                                <RadzenLabel Text=@Localizer["ShowLabels"] />
+                            </div>
+
+                            <div style="display:flex; align-items:center; gap:0.5rem; margin-left:auto;">
+                                <RadzenSwitch TValue="bool" Class="frequency-view-switch" @bind-Value="State.ShowFrequency" />
+                                <RadzenLabel Text=@Localizer["FrequencyView"] />
+                                <span style="font-size:0.8rem; color:#666; margin-left:0.5rem;">@Localizer["NonMonthlyIncludesSporadicAndOneTimeDonations"]</span>
+                            </div>
+                   
+                    </RadzenStack> 
+                  
+                    </RadzenCard>
+                   
+                    @if (totalMonthlyDonationSeries.Any() || monthlyDonationSeriesByFrequency.Any())
+                    {
+                        <RadzenText TextStyle="TextStyle.Body1" Style="font-weight:600;">@Localizer["MonthlyDonations"]</RadzenText>
+                        <RadzenText TextStyle="TextStyle.Subtitle2">@Localizer["DateRange"]</RadzenText>
+                        <RadzenText TextStyle="TextStyle.Body2" Style="color:#666;">
+                            @StartDate.ToString("MM/dd/yyyy") - @EndDate.ToString("MM/dd/yyyy")
+                        </RadzenText>     
+                        <div class="donations-main-chart">
+                        <RadzenChart @key="graphRenderKey" Style="height: 360px;">
+                            @if (!State.ShowFrequency)
+                            {
+                                @if (State.GraphType == DonationGraphType.Line)
+                                {
+                                    <RadzenLineSeries Data="@totalMonthlyDonationSeries"
+                                                      CategoryProperty="MonthLabel"
+                                                      ValueProperty="Total"
+                                                      Title="Total">
+                                        <RadzenSeriesDataLabels Visible="@State.ShowLabels" />
+                                        <RadzenMarkers Visible="true" MarkerType="MarkerType.Circle" />
+                                    </RadzenLineSeries>
+                                }
+                                else if (State.GraphType == DonationGraphType.Area)
+                                {
+                                    <RadzenAreaSeries Data="@totalMonthlyDonationSeries"
+                                                      CategoryProperty="MonthLabel"
+                                                      ValueProperty="Total"
+                                                      Title="Total">
+                                        <RadzenSeriesDataLabels Visible="@State.ShowLabels" />
+                                        <RadzenMarkers Visible="true" MarkerType="MarkerType.Circle" />
+                                    </RadzenAreaSeries>
+                                }
+                                else
+                                {
+                                    <RadzenColumnSeries Data="@totalMonthlyDonationSeries"
+                                                        CategoryProperty="MonthLabel"
+                                                        ValueProperty="Total"
+                                                        Title="Total">
+                                        <RadzenSeriesDataLabels Visible="@State.ShowLabels" />
+                                    </RadzenColumnSeries>
+                                }
+                            }
+
+                            @if (State.ShowFrequency)
+                            {
+                                @foreach (var frequencySeries in monthlyDonationSeriesByFrequency)
+                                {
+                                    @if (State.GraphType == DonationGraphType.Line)
+                                    {
+                                        <RadzenLineSeries Data="@frequencySeries.Value"
+                                                          CategoryProperty="MonthLabel"
+                                                          ValueProperty="Total"
+                                                          Title="@frequencySeries.Key">
+                                            <RadzenSeriesDataLabels Visible="@State.ShowLabels" />
+                                            <RadzenMarkers Visible="true" MarkerType="MarkerType.Circle" />
+                                        </RadzenLineSeries>
+                                    }
+                                    else if (State.GraphType == DonationGraphType.Area)
+                                    {
+                                        <RadzenAreaSeries Data="@frequencySeries.Value"
+                                                          CategoryProperty="MonthLabel"
+                                                          ValueProperty="Total"
+                                                          Title="@frequencySeries.Key">
+                                            <RadzenSeriesDataLabels Visible="@State.ShowLabels" />
+                                            <RadzenMarkers Visible="true" MarkerType="MarkerType.Circle" />
+                                        </RadzenAreaSeries>
+                                    }
+                                    else
+                                    {
+                                        <RadzenColumnSeries Data="@frequencySeries.Value"
+                                                            CategoryProperty="MonthLabel"
+                                                            ValueProperty="Total"
+                                                            Title="@frequencySeries.Key">
+                                            <RadzenSeriesDataLabels Visible="@State.ShowLabels" />
+                                        </RadzenColumnSeries>
+                                    }
+                                }
+                            }
+                            <RadzenCategoryAxis />
+                            <RadzenValueAxis Formatter="@FormatUsdWholeDollars" />
+                            <RadzenLegend Visible="true" />
+                        </RadzenChart>
+                        </div>
+                        <RadzenText TextStyle="TextStyle.Caption" Style="color:#666;">@Localizer["HorizontalaxisMonthVerticalaxisTotalDonationsUSD"]</RadzenText>
+                    }
+                    else
+                    {
+                        <div class="text-muted">@EmptyText</div>
+                    }
+                </RadzenStack>
+            </RadzenCard>
+
+@code {
+    [Parameter, EditorRequired] public DonationPivotResultDto Pivot { get; set; } = new();
+    [Parameter, EditorRequired] public List<DonationRowDto> Donations { get; set; } = [];
+    [Parameter] public DateTime StartDate { get; set; }
+    [Parameter] public DateTime EndDate { get; set; }
+    [Parameter] public string SelectionKey { get; set; } = string.Empty;
+    [Parameter] public string EmptyText { get; set; } = string.Empty;
+    [Parameter] public ViewState State { get; set; } = new();
+    private IReadOnlyList<DateTime> monthColumns => Pivot.MonthColumns;
+    private IReadOnlyDictionary<DateTime, decimal> monthTotals => Pivot.MonthTotals;
+    protected override void OnParametersSet() => BuildMonthlyDonationSeries();
+    public enum DonationGraphType { Line, Area, Column }
+
+    public sealed class ViewState
+    {
+        public DonationGraphType GraphType { get; set; } = DonationGraphType.Line;
+        public bool ShowLabels { get; set; } = true;
+        public bool ShowFrequency { get; set; }
+    }
+
+    private sealed class DonationGraphTypeOption
+    {
+        public string Text { get; set; } = string.Empty;
+        public DonationGraphType Value { get; set; }
+    }
+
+    private readonly List<DonationGraphTypeOption> donationGraphTypeOptions =
+    [
+        new() { Text = "Line", Value = DonationGraphType.Line },
+        new() { Text = "Area", Value = DonationGraphType.Area },
+        new() { Text = "Column", Value = DonationGraphType.Column }
+    ];
+
+    private readonly List<MonthlyDonationChartPoint> totalMonthlyDonationSeries = new();
+    private readonly Dictionary<string, List<MonthlyDonationChartPoint>> monthlyDonationSeriesByFrequency = new(StringComparer.OrdinalIgnoreCase);
+    private string graphRenderKey = string.Empty;
+
+    private sealed class MonthlyDonationChartPoint
+    {
+        public string MonthLabel { get; set; } = string.Empty;
+        public decimal Total { get; set; }
+    }
+
+    private string GetMonthHeader(DateTime m)
+    {
+        var singleYear = StartDate.Year == EndDate.Year;
+        return singleYear ? m.ToString("MMM") : m.ToString("MMM yy");
+    }
+
+    private string FormatUsdWholeDollars(object value)
+    {
+        if (value is decimal dec)
+        {
+            return dec.ToString("C0");
+        }
+
+        if (value is double dbl)
+        {
+            return dbl.ToString("C0");
+        }
+
+        if (value is float flt)
+        {
+            return flt.ToString("C0");
+        }
+
+        if (decimal.TryParse(value?.ToString(), out var parsed))
+        {
+            return parsed.ToString("C0");
+        }
+
+        return "$0";
+    }
+
+    private void BuildMonthlyDonationSeries()
+    {
+        totalMonthlyDonationSeries.Clear();
+        monthlyDonationSeriesByFrequency.Clear();
+
+        foreach (var month in monthColumns)
+        {
+            var monthTotal = monthTotals.TryGetValue(month, out var total) ? total : 0m;
+            var roundedMonthTotal = Math.Round(monthTotal, 0, MidpointRounding.AwayFromZero);
+
+            totalMonthlyDonationSeries.Add(new MonthlyDonationChartPoint
+            {
+                MonthLabel = GetMonthHeader(month),
+                Total = roundedMonthTotal
+            });
+        }
+
+        if (!Donations.Any())
+        {
+            UpdateGraphRenderKey();
+            return;
+        }
+
+        var groupedByFrequency = Donations
+            .GroupBy(d => CanonicalFrequencyLabel(d.Frequency))
+            .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
+
+        foreach (var frequencyGroup in groupedByFrequency.OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase))
+        {
+            var byMonth = frequencyGroup
+                .Value
+                .GroupBy(d => new DateTime(d.Date.Year, d.Date.Month, 1))
+                .ToDictionary(
+                    g => g.Key,
+                    g => Math.Round(g.Sum(d => Convert.ToDecimal(d.Amount)), 0, MidpointRounding.AwayFromZero));
+
+            var frequencySeries = new List<MonthlyDonationChartPoint>();
+
+            foreach (var month in monthColumns)
+            {
+                var total = byMonth.TryGetValue(month, out var monthTotal) ? monthTotal : 0m;
+
+                frequencySeries.Add(new MonthlyDonationChartPoint
+                {
+                    MonthLabel = GetMonthHeader(month),
+                    Total = total
+                });
+            }
+
+            monthlyDonationSeriesByFrequency[frequencyGroup.Key] = frequencySeries;
+        }
+
+        if (!monthlyDonationSeriesByFrequency.ContainsKey("Monthly"))
+        {
+            monthlyDonationSeriesByFrequency["Monthly"] = BuildZeroMonthlySeries();
+        }
+
+        if (!monthlyDonationSeriesByFrequency.ContainsKey("Non Monthly"))
+        {
+            monthlyDonationSeriesByFrequency["Non Monthly"] = BuildZeroMonthlySeries();
+        }
+
+        var ordered = monthlyDonationSeriesByFrequency
+            .OrderBy(kv => GetFrequencySeriesOrder(kv.Key))
+            .ThenBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        monthlyDonationSeriesByFrequency.Clear();
+        foreach (var item in ordered)
+        {
+            monthlyDonationSeriesByFrequency[item.Key] = item.Value;
+        }
+
+        UpdateGraphRenderKey();
+
+    }
+
+    private void UpdateGraphRenderKey()
+    {
+        graphRenderKey = string.Create(
+            System.Globalization.CultureInfo.InvariantCulture,
+            $"{SelectionKey}|{StartDate:yyyyMMdd}|{EndDate:yyyyMMdd}|{monthColumns.Count}|{totalMonthlyDonationSeries.Count}|{monthlyDonationSeriesByFrequency.Count}|{State.ShowFrequency}");
+    }
+
+    private string CanonicalFrequencyLabel(string? frequency)
+    {
+        var trimmed = string.IsNullOrWhiteSpace(frequency) ? "Unspecified" : frequency.Trim();
+        var normalized = NormalizeFrequency(trimmed);
+
+        if (normalized is "onetime" or "sporadic")
+        {
+            return "Non Monthly";
+        }
+
+        if (normalized == "quarterly")
+        {
+            return "Quarterly";
+        }
+
+        if (normalized == "monthly")
+        {
+            return "Monthly";
+        }
+
+        return trimmed;
+    }
+
+    private List<MonthlyDonationChartPoint> BuildZeroMonthlySeries()
+    {
+        return monthColumns
+            .Select(m => new MonthlyDonationChartPoint
+            {
+                MonthLabel = GetMonthHeader(m),
+                Total = 0m
+            })
+            .ToList();
+    }
+
+    private static string NormalizeFrequency(string value)
+    {
+        return value
+            .Replace(" ", string.Empty, StringComparison.Ordinal)
+            .Replace("-", string.Empty, StringComparison.Ordinal)
+            .ToLowerInvariant();
+    }
+
+    private int GetFrequencySeriesOrder(string key)
+    {
+        var normalized = NormalizeFrequency(key);
+        return normalized switch
+        {
+            "monthly" => 0,
+            "quarterly" => 1,
+            "nonmonthly" => 2,
+            _ => 3
+        };
+    }
+}
