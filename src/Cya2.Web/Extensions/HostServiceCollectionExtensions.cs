@@ -18,7 +18,10 @@ public static class HostServiceCollectionExtensions
     {
         services.AddHttpContextAccessor();
         services.AddSingleton(TimeProvider.System);
+        services.AddSingleton<BrowserSessionStore>();
+        services.AddHostedService(sp => sp.GetRequiredService<BrowserSessionStore>());
         services.AddScoped<SessionValidationService>();
+        services.AddScoped<CircuitHandler, SessionCircuitHandler>();
         services.AddScoped<UserSessionHydrationService>();
         services.AddScoped<PageLoadCorrelationContext>();
         services.AddScoped<CircuitHandler, PageLoadCircuitHandler>();

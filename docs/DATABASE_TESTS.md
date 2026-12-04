@@ -1,10 +1,10 @@
 # MySQL integration tests
 
-`tests/Cya2.Database.Tests` exercises the real migrator and Infrastructure repositories against disposable MySQL 8.0.40 Linux containers. It never loads application configuration, user secrets, or an external database connection string.
+`tests/Cya2.Database.Tests` exercises the real migrator and Infrastructure repositories against disposable MySQL 8.4.11 Linux containers, matching the reported Azure server's MySQL version. It never loads application configuration, user secrets, or an external database connection string.
 
 ## Run locally
 
-Install Docker Desktop (Linux containers), start its engine, and install the .NET SDK selected by `global.json`. Docker CLI must be on PATH. The first run downloads `mysql:8.0.40` from Docker Hub.
+Install Docker Desktop (Linux containers), start its engine, and install the .NET SDK selected by `global.json`. Docker CLI must be on PATH. The first run downloads `mysql:8.4.11` from Docker Hub.
 
 From the repository root in PowerShell:
 

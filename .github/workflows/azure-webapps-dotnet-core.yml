@@ -66,6 +66,10 @@ jobs:
         if: ${{ !cancelled() && steps.solution_build.outcome == 'success' }}
         run: dotnet test tests/Cya2.Web.Tests/Cya2.Web.Tests.csproj --configuration Release --no-build --logger "trx;LogFileName=web.trx" --results-directory TestResults/Web
 
+      - name: Test browser session policy
+        if: ${{ !cancelled() && steps.solution_build.outcome == 'success' }}
+        run: node --test tests/Cya2.Web.Tests/JavaScript/session-timeout.test.cjs
+
       - name: Test Database without Docker
         if: ${{ !cancelled() && steps.solution_build.outcome == 'success' }}
         run: dotnet test tests/Cya2.Database.Tests/Cya2.Database.Tests.csproj --configuration Release --no-build --logger "trx;LogFileName=database.trx" --results-directory TestResults/Database
