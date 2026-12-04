@@ -1,5 +1,7 @@
+using System.Text.Json;
 using Cya2.Application.Interfaces;
 using Cya2.Core.DTOs;
+using Cya2.Core.Imports;
 using Cya2.Core.Interfaces;
 using Cya2.Core.ReadModels;
 using Cya2.Core.Services;
@@ -36,6 +38,7 @@ public sealed class ImportValidationTests
         using var source = Workbook("donations");
         using var package = new ExcelPackage(source);
         var sheet = package.Workbook.Worksheets[0];
+        SetContactEvidenceInputs(sheet);
         sheet.Cells[2, 20].Value = "000123";
         sheet.Cells[3, 20].Value = "organization-1";
         sheet.Cells[3, 21].Value = "000123";
@@ -52,7 +55,7 @@ public sealed class ImportValidationTests
         Assert.Equal("organization-1", repository.Published[1].ConstituentId);
         Assert.All(repository.Published, row => Assert.Equal("id:000123", row.Donor.IdentityKey));
         Assert.True(repository.Published[1].IsSoftCredit);
-        Assert.Empty(repository.Published[1].Contacts);
+        AssertContactEvidence(repository.Published);
     }
 
     [Fact]
@@ -75,6 +78,7 @@ public sealed class ImportValidationTests
         using var source = Workbook("donations");
         using var package = new ExcelPackage(source);
         var sheet = package.Workbook.Worksheets[0];
+        SetContactEvidenceInputs(sheet);
         sheet.Cells[2, 20].Value = "000123";
         sheet.Cells[3, 20].Value = "organization-1";
         sheet.Cells[3, 21].Value = "000123";
@@ -84,10 +88,11 @@ public sealed class ImportValidationTests
         using var workbook = new MemoryStream(package.GetAsByteArray());
         var result = await Processor("donations", repository, new Invalidator()).ProcessAsync(workbook, "test", default);
         Assert.Empty(result.Errors);
+        Assert.Equal(2, repository.Published.Count);
         Assert.All(repository.Published, row => Assert.Equal("id:000123", row.Donor.IdentityKey));
         Assert.Equal("organization-1", repository.Published[1].ConstituentId);
         Assert.Equal("000123", repository.Published[1].SoftCreditRecipientId);
-        Assert.Empty(repository.Published[1].Contacts);
+        AssertContactEvidence(repository.Published);
     }
 
     [Theory]
@@ -262,15 +267,6 @@ public sealed class ImportValidationTests
     public async Task FrequencyClassificationIsDeferredToFinalRepositoryHistory()
     {
         var repository = new Repository();
-        repository.HistoryFactory = keys =>
-        {
-            var key = keys.Single();
-            return Enumerable.Range(1, 12).Select(month => new DonationRecord
-            {
-                DonorIdentityKey = key.IdentityKey, Fund = key.Fund, AccountName = "Different source name",
-                Date = new DateTime(2026, 1, 15).AddMonths(-month), Amount = 10
-            }).ToList();
-        };
         using var workbook = Workbook("donations");
         var result = await Processor("donations", repository, new Invalidator()).ProcessAsync(workbook, "test", default);
         Assert.Empty(result.Errors);
@@ -306,6 +302,43 @@ public sealed class ImportValidationTests
         Assert.Equal(2, result.InsertedRows);
         Assert.Equal(1, repository.Writes);
         Assert.Equal(kind == "donations" ? CacheDataDomains.Donations | CacheDataDomains.DonorContacts : CacheDataDomains.Accounting, cache.Domains);
+    }
+
+    [Theory]
+    [InlineData("donations")]
+    [InlineData("accounting")]
+    public async Task ValidWorkbookPublishesExactTransactionAmountsAndDates(string kind)
+    {
+        var repository = new Repository();
+        using var source = Workbook(kind);
+        using var package = new ExcelPackage(source);
+        var sheet = package.Workbook.Worksheets[0];
+        var firstRow = kind == "donations" ? 2 : 6;
+        var dateColumn = kind == "donations" ? 1 : 2;
+        var amountColumn = kind == "donations" ? 5 : 4;
+        sheet.Cells[firstRow, dateColumn].Value = "01/15/2026";
+        sheet.Cells[firstRow, amountColumn].Value = "12.35";
+        sheet.Cells[firstRow + 1, dateColumn].Value = "12/31/2025";
+        sheet.Cells[firstRow + 1, amountColumn].Value = "-7.25";
+        using var workbook = new MemoryStream(package.GetAsByteArray());
+
+        var result = await Processor(kind, repository, new Invalidator()).ProcessAsync(workbook, "test", default);
+
+        Assert.Empty(result.Errors);
+        Assert.True(result.PublicationCommitted);
+        Assert.Equal(2, result.InsertedRows);
+        if (kind == "donations")
+        {
+            Assert.Collection(repository.Published,
+                row => { Assert.Equal(new DateTime(2026, 1, 15), row.Date); Assert.Equal(12.35m, row.Amount); Assert.Equal("synthetic-1", row.GiftImportId); },
+                row => { Assert.Equal(new DateTime(2025, 12, 31), row.Date); Assert.Equal(-7.25m, row.Amount); Assert.Equal("synthetic-2", row.GiftImportId); });
+        }
+        else
+        {
+            Assert.Collection(repository.PublishedAccounting,
+                row => { Assert.Equal(new DateTime(2026, 1, 15), row.Date); Assert.Equal(12.35, row.Amount); Assert.Equal("1000", row.AccountNumber); },
+                row => { Assert.Equal(new DateTime(2025, 12, 31), row.Date); Assert.Equal(-7.25, row.Amount); Assert.Equal("1000", row.AccountNumber); });
+        }
     }
 
     [Theory]
@@ -369,6 +402,36 @@ public sealed class ImportValidationTests
         await first;
     }
 
+    private static void SetContactEvidenceInputs(ExcelWorksheet sheet)
+    {
+        sheet.Cells[2, 8].Value = "1 Synthetic Street";
+        sheet.Cells[2, 13].Value = "donor@example.invalid";
+        sheet.Cells[2, 14].Value = "+1 (202) 555-0101";
+        sheet.Cells[2, 15].Value = "+1 (202) 555-0102";
+        sheet.Cells[3, 8].Value = "2 Organization Street";
+        sheet.Cells[3, 14].Value = "+1 (202) 555-0191";
+        sheet.Cells[3, 15].Value = "+1 (202) 555-0192";
+    }
+
+    private static void AssertContactEvidence(IReadOnlyList<CanonicalDonationWriteModel> rows)
+    {
+        var direct = Assert.IsType<NormalizedDonation>(JsonSerializer.Deserialize<NormalizedDonation>(rows[0].SourceEvidenceJson));
+        Assert.False(direct.IsSoftCredit);
+        Assert.False(direct.IsThirdPartySoftCredit);
+        Assert.Equal(new[]
+        {
+            new DonationContactObservation(DonationContactKind.Email, "donor@example.invalid", "DONOR@EXAMPLE.INVALID"),
+            new DonationContactObservation(DonationContactKind.HomePhone, "+1 (202) 555-0101", "12025550101"),
+            new DonationContactObservation(DonationContactKind.MobilePhone, "+1 (202) 555-0102", "12025550102")
+        }, direct.Contacts);
+        Assert.Equal(new DonationAddress("1 Synthetic Street", null, null, null, null), Assert.Single(direct.Addresses));
+
+        var intermediary = Assert.IsType<NormalizedDonation>(JsonSerializer.Deserialize<NormalizedDonation>(rows[1].SourceEvidenceJson));
+        Assert.True(intermediary.IsSoftCredit || intermediary.IsThirdPartySoftCredit);
+        Assert.Empty(intermediary.Contacts);
+        Assert.Empty(intermediary.Addresses);
+    }
+
     private static IImportProcessor Processor(string kind, Repository repository, Invalidator cache, Progress? progress = null)
     {
         var config = new ConfigurationBuilder().Build();
@@ -413,7 +476,7 @@ public sealed class ImportValidationTests
         public bool BlockWrites;
         public bool UnknownOutcome;
         public IReadOnlyList<CanonicalDonationWriteModel> Published = [];
-        public Func<IEnumerable<(string IdentityKey, string Fund)>, List<DonationRecord>>? HistoryFactory;
+        public IReadOnlyList<AccountingImportRowDto> PublishedAccounting = [];
         public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private async Task Record(CancellationToken ct)
@@ -432,9 +495,10 @@ public sealed class ImportValidationTests
         public async Task<ImportBatchResult> ReplaceAsync(IReadOnlyList<AccountingImportRowDto> rows, CancellationToken ct)
         {
             await Record(ct);
+            PublishedAccounting = rows;
             return new() { Inserted = rows.Count };
         }
-        public Task<List<DonationRecord>> GetRecentDonationsForDonorsAsync(IEnumerable<(string IdentityKey, string Fund)> donorKeys, DateTime beforeDate, int maxPerDonor, CancellationToken ct) => Task.FromResult(HistoryFactory?.Invoke(donorKeys) ?? []);
+        public Task<List<DonationRecord>> GetRecentDonationsForDonorsAsync(IEnumerable<(string IdentityKey, string Fund)> donorKeys, DateTime beforeDate, int maxPerDonor, CancellationToken ct) => throw new NotSupportedException();
         public Task<int> RecategorizeAllDonationsAsync(CancellationToken ct) => Task.FromResult(0);
     }
     private sealed class Invalidator : IImportCacheInvalidator

@@ -1,8 +1,7 @@
 name: MySQL integration tests
 
 on:
-  push:
-    branches: ["main"]
+  workflow_call:
   workflow_dispatch:
 
 permissions:
@@ -23,6 +22,35 @@ jobs:
         run: docker info
       - name: Run disposable MySQL integration tests
         run: dotnet test tests/Cya2.Database.Tests/Cya2.Database.Tests.csproj --configuration Release --logger "trx;LogFileName=mysql-tests.trx" --results-directory TestResults
+      - name: Verify MySQL tests executed
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import pathlib
+          import xml.etree.ElementTree as ET
+
+          reports = list(pathlib.Path("TestResults").glob("**/*.trx"))
+          if len(reports) != 1:
+              raise SystemExit(f"Expected one MySQL test report, found {len(reports)}")
+          root = ET.parse(reports[0]).getroot()
+          counters = root.find(".//{*}ResultSummary/{*}Counters")
+          if counters is None or int(counters.get("executed", "0")) == 0 or int(counters.get("failed", "0")) != 0:
+              raise SystemExit("MySQL report has no executed tests or contains failures")
+          results = root.findall(".//{*}UnitTestResult")
+          if len(results) != int(counters.get("total", "0")) or any(item.get("outcome") != "Passed" for item in results):
+              raise SystemExit("MySQL report has missing, skipped, or unsuccessful results")
+          passed = [item.get("testName", "") for item in results]
+          required = (
+              "AccountingReadsWithNullClassUseAccountNumberWithoutMatchingEmptyClasses",
+              "ReplacementProjectsSurvivingEvidenceAndRollbackRestoresIt",
+              "AssociationsPreserveAllocationAndExcludeUnmatchedAndConflictingRows",
+              "BulkImportPersistsMultipleBlankClassesAsNull",
+          )
+          missing = [name for name in required if not any(name in test for test in passed)]
+          if missing:
+              raise SystemExit("Required MySQL cases did not pass: " + ", ".join(missing))
+          print(f"MySQL suite: {len(passed)} passed, 0 skipped")
+          PY
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@v7

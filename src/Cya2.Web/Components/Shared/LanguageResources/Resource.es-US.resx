@@ -22,6 +22,24 @@
     <data name="Bitmap1" mimetype="application/x-microsoft.net.object.binary.base64">
         <value>[base64 mime encoded serialized .NET Framework object]</value>
     </data>
+  <data name="SessionWarningTitle" xml:space="preserve">
+    <value>Su sesión está a punto de terminar</value>
+  </data>
+  <data name="SessionWarningMessage" xml:space="preserve">
+    <value>Segundos hasta el cierre de sesión:</value>
+  </data>
+  <data name="AbsoluteSessionWarning" xml:space="preserve">
+    <value>El límite de cuatro horas no se puede ampliar. Deberá iniciar sesión de nuevo.</value>
+  </data>
+  <data name="StaySignedIn" xml:space="preserve">
+    <value>Mantener la sesión iniciada</value>
+  </data>
+  <data name="IdleLoggedOutMessage" xml:space="preserve">
+    <value>Se cerró su sesión tras 15 minutos de inactividad. Inicie sesión para continuar.</value>
+  </data>
+  <data name="ExpiredLoggedOutMessage" xml:space="preserve">
+    <value>Su sesión de cuatro horas ha terminado. Inicie sesión para continuar.</value>
+  </data>
     <data name="Icon1" type="System.Drawing.Icon, System.Drawing" mimetype="application/x-microsoft.net.object.bytearray.base64">
         <value>[base64 mime encoded string representing a byte array form of the .NET Framework object]</value>
         <comment>This is a comment</comment>

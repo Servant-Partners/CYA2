@@ -16,10 +16,11 @@
 @inject IStringLocalizer<Resource> Localizer
 @using Cya2.Application.Interfaces
 @using Cya2.Application.DTOs
+@using cya2.Components.Reporting
+@using VisualizationGraphType = cya2.Components.Reporting.AccountVisualizationChart.VisualizationGraphType
 @inject IFinancialDashboardService DashboardService
 @inject Cya2.Application.Interfaces.ISessionUserStateService SessionUserStateService
 @inject ILogger<Home> Logger
-@inject IJSRuntime JS
 @inject Cya2.Application.Interfaces.IUserIdResolver UserIdResolver
 @inject Cya2.Application.Interfaces.IHomeAuthorizationService HomeAuthorizationService
 @inject Cya2.Application.Interfaces.IUserSelectionService UserSelectionService
@@ -424,39 +425,7 @@ else
                     }
                 </div>
 
-                @if (!showVisualizations && missingGiftDonors.Count > 0)
-                {
-                    <div class="mb-2" style="width:100%;">
-                        <RadzenButton Text="@(missingGiftDonors.Count == 1
-                            ? Localizer["MissingMonthlyDonation"]
-                            : Localizer["MissingMonthlyDonations", missingGiftDonors.Count])"
-                                      Icon="warning"
-                                      ButtonStyle="ButtonStyle.Danger"
-                                      Size="ButtonSize.Small"
-                                      Class="home-missing-gift-button"
-                                      Style="width:100%;"
-                                      Click="@(() => showMissingGiftDialog = !showMissingGiftDialog)" />
-                    </div>
-                }
-
-                @if (showMissingGiftDialog && missingGiftDonors.Count > 0)
-                {
-                    <RadzenCard class="mb-2" Style="border: 1px solid var(--rz-danger); background: var(--rz-base-background-color);">
-                        <RadzenStack Orientation="Orientation.Horizontal" JustifyContent="JustifyContent.SpaceBetween" AlignItems="AlignItems.Center" Gap="0.5rem" Class="mb-2">
-                            <RadzenText TextStyle="TextStyle.Subtitle1" Style="font-weight:600;" Class="home-missing-gift-title">@Localizer["MissingDonationsDuring", GetMissingGiftMonthsText()]</RadzenText>
-                            <RadzenButton Icon="close" ButtonStyle="ButtonStyle.Light" Size="ButtonSize.ExtraSmall" Click="@(() => showMissingGiftDialog = false)" />
-                        </RadzenStack>
-                        <RadzenDataGrid TItem="Cya2.Application.DTOs.DonorSummaryDto" Data="@missingGiftDonors" AllowSorting="true" AllowPaging="false" Style="width:100%;">
-                            <Columns>
-                                <RadzenDataGridColumn TItem="Cya2.Application.DTOs.DonorSummaryDto" Property="Name" Title="@Localizer["Donor"]" />
-                                <RadzenDataGridColumn TItem="Cya2.Application.DTOs.DonorSummaryDto" Title="@Localizer["MissingMonths"]">
-                                    <Template Context="d">@string.Join(", ", d.MissingMonths)</Template>
-                                </RadzenDataGridColumn>
-                            </Columns>
-                        </RadzenDataGrid>
-                        <RadzenText TextStyle="TextStyle.Caption" Class="mt-2">* Donations are considered missing based on giving history, and may or may not be related to giver intent.</RadzenText>
-                    </RadzenCard>
-                }
+                <MissingGiftNotice Donors="@missingGiftDonors" @bind-IsExpanded="showMissingGiftDialog" />
 
                 <RadzenCard>
                     <RadzenStack Gap="0.75rem">
@@ -517,485 +486,18 @@ else
             </div>
 
             <div class="home-fixed-summary-grid">
-            <RadzenStack Orientation="Orientation.Vertical" Class="home-summary-card-column home-fixed-summary-stack">
-                <RadzenCard Style="height: 100%;">
-                    <RadzenText TextStyle="TextStyle.H5">@Localizer["CurrentMonth"]</RadzenText>
-                    <RadzenText TextStyle="TextStyle.Subtitle2">@dashboardData.CurrentMonth.Period</RadzenText>
-
-                    <RadzenStack Gap="0.25rem" Class="mt-2">
-                        <div class="d-flex justify-content-between align-items-center">
-                            <RadzenText TextStyle="TextStyle.Body1">@Localizer["StartingBalance"]</RadzenText>
-                            <RadzenText TextStyle="TextStyle.Body1">
-                                <span class="fw-bold">
-                                    @Math.Abs(dashboardData.CurrentMonth.StartingBalance).ToString("C", CultureInfo.CurrentCulture)
-                                    @(dashboardData.CurrentMonth.StartingBalance < 0 ? $" {Localizer["Deficit"]}" : "")
-                                </span>
-                            </RadzenText>
-                        </div>
-
-                        <hr class="my-2" />
-
-                        <div class="d-flex justify-content-between">
-                            <RadzenText TextStyle="TextStyle.Body1">@Localizer["Donations"]</RadzenText>
-                            <RadzenText TextStyle="TextStyle.Body1">
-                                <span class="fw-bold">@dashboardData.CurrentMonth.TotalDonations.ToString("C", CultureInfo.CurrentCulture)</span>
-                            </RadzenText>
-                        </div>
-
-                        @if (dashboardData.CurrentMonth.SeparateSubfundTotals.Any())
-                        {
-                            <div class="home-donation-subtotals">
-                                <div class="home-donation-subtotal-row d-flex justify-content-between">
-                                    <RadzenText TextStyle="TextStyle.Body2">
-                                        <AccountTooltipLabel Label="@Localizer["PrimaryAccount"]" AccountName="@dashboardData.SelectedAccount" />
-                                    </RadzenText>
-                                    <RadzenText TextStyle="TextStyle.Body2">
-                                        <span class="fw-bold">@dashboardData.CurrentMonth.PrimaryDonations.ToString("C", CultureInfo.CurrentCulture)</span>
-                                    </RadzenText>
-                                </div>
-
-                                @foreach (var subfund in dashboardData.CurrentMonth.SeparateSubfundTotals)
-                                {
-                                    <div class="home-donation-subtotal-row d-flex justify-content-between">
-                                        <RadzenText TextStyle="TextStyle.Body2">
-                                            <AccountTooltipLabel Label="@Localizer["SubAccount"]" AccountName="@subfund.Key" />
-                                        </RadzenText>
-                                        <RadzenText TextStyle="TextStyle.Body2">
-                                            <span class="fw-bold">@subfund.Value.ToString("C", CultureInfo.CurrentCulture)</span>
-                                        </RadzenText>
-                                    </div>
-                                }
-                            </div>
-                        }
-
-                        <hr class="my-2" />
-
-                        @if (!isInternAccountSelected)
-                        {
-                            <div class="d-flex justify-content-between">
-                                <RadzenText TextStyle="TextStyle.Body1">@Localizer["Expenses"]</RadzenText>
-                                <RadzenText TextStyle="TextStyle.Body1">
-                                    <span class="fw-bold">@dashboardData.CurrentMonth.TotalExpenses.ToString("C", CultureInfo.CurrentCulture)</span>
-                                </RadzenText>
-                            </div>
-
-                            <hr class="my-2" />
-                        }
-
-                        <div class="d-flex justify-content-between">
-                             <RadzenText TextStyle="TextStyle.Body1">
-                                 <span @ref="currentMonthOverheadElement"
-                                       @onmouseenter="@(() => ShowOverheadTooltip(currentMonthOverheadElement))"
-                                       @onmouseleave="CloseOverheadTooltip">
-                                     @Localizer["Overhead"] <i class="bi bi-info-circle overhead-tooltip-indicator" aria-hidden="true"></i>
-                                 </span>
-                             </RadzenText>
-                            <RadzenText TextStyle="TextStyle.Body1">
-                                <span class="fw-bold">@dashboardData.CurrentMonth.TotalOverhead.ToString("C", CultureInfo.CurrentCulture)</span>
-                            </RadzenText>
-                        </div>
-
-                        <hr class="my-2" />
-
-                        @if (!isInternAccountSelected)
-                        {
-                            <div class="d-flex justify-content-between">
-                                <RadzenText TextStyle="TextStyle.Body1">@Localizer["InternalTransfers"]</RadzenText>
-                                <RadzenText TextStyle="TextStyle.Body1">
-                                    <span class="fw-bold">@dashboardData.CurrentMonth.InternalTransfers.ToString("C", CultureInfo.CurrentCulture)</span>
-                                </RadzenText>
-                            </div>
-
-                            <hr class="my-2" />
-                        }
-
-                        @if (!isInternAccountSelected)
-                        {
-                            <div class="d-flex justify-content-between align-items-center">
-                                <RadzenText TextStyle="TextStyle.Subtitle1">@Localizer["CurrentBalance"]</RadzenText>
-                                <RadzenText TextStyle="TextStyle.Subtitle1">
-                                    <span class="fw-bold" style="font-size:1.1em;">
-                                        @Math.Abs(dashboardData.CurrentMonth.Balance).ToString("C", CultureInfo.CurrentCulture)
-                                        @(dashboardData.CurrentMonth.Balance < 0 ? $" {Localizer["Deficit"]}" : "")
-                                    </span>
-                                </RadzenText>
-                            </div>
-                        }
-                    </RadzenStack>
-                </RadzenCard>
-            </RadzenStack>
-
-            <RadzenStack Orientation="Orientation.Vertical" Class="home-summary-card-column home-fixed-summary-stack">
-                <RadzenCard Style="height: 100%;">
-                    <RadzenText TextStyle="TextStyle.H5">@Localizer["PriorMonth"]</RadzenText>
-                    <RadzenText TextStyle="TextStyle.Subtitle2">@dashboardData.PriorMonth.Period</RadzenText>
-
-                    <RadzenStack Gap="0.25rem" Class="mt-2">
-                        <div class="d-flex justify-content-between align-items-center">
-                            <RadzenText TextStyle="TextStyle.Body1">@Localizer["StartingBalance"]</RadzenText>
-                            <div class="text-end">
-                                <RadzenText TextStyle="TextStyle.Body1">
-                                    <span class="fw-bold">
-                                        @Math.Abs(dashboardData.PriorMonth.StartingBalance).ToString("C", CultureInfo.CurrentCulture)
-                                        @(dashboardData.PriorMonth.StartingBalance < 0 ? $" {Localizer["Deficit"]}" : "")
-                                    </span>
-                                </RadzenText>
-                            </div>
-                        </div>
-
-                        <hr class="my-2" />
-
-                        <div class="d-flex justify-content-between">
-                            <RadzenText TextStyle="TextStyle.Body1">@Localizer["Donations"]</RadzenText>
-                            <div class="text-end">
-                                <RadzenText TextStyle="TextStyle.Body1">
-                                    <span class="fw-bold">@dashboardData.PriorMonth.TotalDonations.ToString("C", CultureInfo.CurrentCulture)</span>
-                                </RadzenText>
-                            </div>
-                        </div>
-
-                        @if (dashboardData.PriorMonth.SeparateSubfundTotals.Any())
-                        {
-                            <div class="home-donation-subtotals">
-                                <div class="d-flex justify-content-between">
-                                    <RadzenText TextStyle="TextStyle.Body2">
-                                        <AccountTooltipLabel Label="@Localizer["PrimaryAccount"]" AccountName="@dashboardData.SelectedAccount" />
-                                    </RadzenText>
-                                    <div class="text-end">
-                                        <RadzenText TextStyle="TextStyle.Body2">
-                                            <span class="fw-bold">@dashboardData.PriorMonth.PrimaryDonations.ToString("C", CultureInfo.CurrentCulture)</span>
-                                        </RadzenText>
-                                    </div>
-                                </div>
-
-                                @foreach (var subfund in dashboardData.PriorMonth.SeparateSubfundTotals)
-                                {
-                                    <div class="d-flex justify-content-between">
-                                        <RadzenText TextStyle="TextStyle.Body2">
-                                            <AccountTooltipLabel Label="@Localizer["SubAccount"]" AccountName="@subfund.Key" />
-                                        </RadzenText>
-                                        <div class="text-end">
-                                            <RadzenText TextStyle="TextStyle.Body2">
-                                                <span class="fw-bold">@subfund.Value.ToString("C", CultureInfo.CurrentCulture)</span>
-                                            </RadzenText>
-                                        </div>
-                                    </div>
-                                }
-                            </div>
-                        }
-
-                        <hr class="my-2" />
-
-                        @if (!isInternAccountSelected)
-                        {
-                            <div class="d-flex justify-content-between">
-                                <RadzenText TextStyle="TextStyle.Body1">@Localizer["Expenses"]</RadzenText>
-                                <div class="text-end">
-                                    <RadzenText TextStyle="TextStyle.Body1">
-                                        <span class="fw-bold">@dashboardData.PriorMonth.TotalExpenses.ToString("C", CultureInfo.CurrentCulture)</span>
-                                    </RadzenText>
-                                </div>
-                            </div>
-
-                            <hr class="my-2" />
-                        }
-
-                        <div class="d-flex justify-content-between">
-                             <RadzenText TextStyle="TextStyle.Body1">
-                                 <span @ref="priorMonthOverheadElement"
-                                       @onmouseenter="@(() => ShowOverheadTooltip(priorMonthOverheadElement))"
-                                       @onmouseleave="CloseOverheadTooltip">
-                                     @Localizer["Overhead"] <i class="bi bi-info-circle overhead-tooltip-indicator" aria-hidden="true"></i>
-                                 </span>
-                             </RadzenText>
-                            <div class="text-end">
-                                <RadzenText TextStyle="TextStyle.Body1">
-                                    <span class="fw-bold">@dashboardData.PriorMonth.TotalOverhead.ToString("C", CultureInfo.CurrentCulture)</span>
-                                </RadzenText>
-                            </div>
-                        </div>
-
-                        <hr class="my-2" />
-
-                        @if (!isInternAccountSelected)
-                        {
-                            <div class="d-flex justify-content-between">
-                                <RadzenText TextStyle="TextStyle.Body1">@Localizer["InternalTransfers"]</RadzenText>
-                                <div class="text-end">
-                                    <RadzenText TextStyle="TextStyle.Body1">
-                                        <span class="fw-bold">@dashboardData.PriorMonth.InternalTransfers.ToString("C", CultureInfo.CurrentCulture)</span>
-                                    </RadzenText>
-                                </div>
-                            </div>
-
-                            <hr class="my-2" />
-                        }
-
-                        @if (!isInternAccountSelected)
-                        {
-                            <div class="d-flex justify-content-between align-items-center">
-                                <RadzenText TextStyle="TextStyle.Subtitle1">@Localizer["EndingBalance"]</RadzenText>
-                                <div class="text-end">
-                                    <RadzenText TextStyle="TextStyle.Subtitle1">
-                                        <span class="fw-bold" style="font-size:1.1em;">
-                                            @Math.Abs(dashboardData.PriorMonth.Balance).ToString("C", CultureInfo.CurrentCulture)
-                                            @(dashboardData.PriorMonth.Balance < 0 ? $" {Localizer["Deficit"]}" : "")
-                                        </span>
-                                    </RadzenText>
-                                </div>
-                            </div>
-                        }
-                    </RadzenStack>
-                </RadzenCard>
-            </RadzenStack>
-
-            <RadzenStack Orientation="Orientation.Vertical" Class="home-summary-card-column home-fixed-summary-stack">
-                <RadzenCard Style="height: 100%;">
-                    <RadzenText TextStyle="TextStyle.H5">@Localizer["CurrentYear"]</RadzenText>
-                    <RadzenText TextStyle="TextStyle.Subtitle2">@dashboardData.CurrentYear.Period</RadzenText>
-
-                    <RadzenStack Gap="0.25rem" Class="mt-2">
-                        <div class="d-flex justify-content-between align-items-center">
-                            <RadzenText TextStyle="TextStyle.Body1">@Localizer["StartingBalance"]</RadzenText>
-                            <div class="text-end">
-                                <RadzenText TextStyle="TextStyle.Body1">
-                                    <span class="fw-bold">
-                                        @Math.Abs(dashboardData.CurrentYear.StartingBalance).ToString("C", CultureInfo.CurrentCulture)
-                                        @(dashboardData.CurrentYear.StartingBalance < 0 ? $" {Localizer["Deficit"]}" : "")
-                                    </span>
-                                </RadzenText>
-                            </div>
-                        </div>
-
-                        <hr class="my-2" />
-
-                        <div class="d-flex justify-content-between">
-                            <RadzenText TextStyle="TextStyle.Body1">@Localizer["Donations"]</RadzenText>
-                            <div class="text-end">
-                                <RadzenText TextStyle="TextStyle.Body1">
-                                    <span class="fw-bold">@dashboardData.CurrentYear.TotalDonations.ToString("C", CultureInfo.CurrentCulture)</span>
-                                </RadzenText>
-                            </div>
-                        </div>
-
-                        @if (dashboardData.CurrentYear.SeparateSubfundTotals.Any())
-                        {
-                            <div class="home-donation-subtotals">
-                                <div class="d-flex justify-content-between">
-                                    <RadzenText TextStyle="TextStyle.Body2">
-                                        <AccountTooltipLabel Label="@Localizer["PrimaryAccount"]" AccountName="@dashboardData.SelectedAccount" />
-                                    </RadzenText>
-                                    <div class="text-end">
-                                        <RadzenText TextStyle="TextStyle.Body2">
-                                            <span class="fw-bold">@dashboardData.CurrentYear.PrimaryDonations.ToString("C", CultureInfo.CurrentCulture)</span>
-                                        </RadzenText>
-                                    </div>
-                                </div>
-
-                                @foreach (var subfund in dashboardData.CurrentYear.SeparateSubfundTotals)
-                                {
-                                    <div class="d-flex justify-content-between">
-                                        <RadzenText TextStyle="TextStyle.Body2">
-                                            <AccountTooltipLabel Label="@Localizer["SubAccount"]" AccountName="@subfund.Key" />
-                                        </RadzenText>
-                                        <div class="text-end">
-                                            <RadzenText TextStyle="TextStyle.Body2">
-                                                <span class="fw-bold">@subfund.Value.ToString("C", CultureInfo.CurrentCulture)</span>
-                                            </RadzenText>
-                                        </div>
-                                    </div>
-                                }
-                            </div>
-                        }
-
-                        <hr class="my-2" />
-
-                        @if (!isInternAccountSelected)
-                        {
-                            <div class="d-flex justify-content-between">
-                                <RadzenText TextStyle="TextStyle.Body1">@Localizer["Expenses"]</RadzenText>
-                                <div class="text-end">
-                                    <RadzenText TextStyle="TextStyle.Body1">
-                                        <span class="fw-bold">@dashboardData.CurrentYear.TotalExpenses.ToString("C", CultureInfo.CurrentCulture)</span>
-                                    </RadzenText>
-                                </div>
-                            </div>
-
-                            <hr class="my-2" />
-                        }
-
-                        <div class="d-flex justify-content-between">
-                             <RadzenText TextStyle="TextStyle.Body1">
-                                 <span @ref="currentYearOverheadElement"
-                                       @onmouseenter="@(() => ShowOverheadTooltip(currentYearOverheadElement))"
-                                       @onmouseleave="CloseOverheadTooltip">
-                                     @Localizer["Overhead"] <i class="bi bi-info-circle overhead-tooltip-indicator" aria-hidden="true"></i>
-                                 </span>
-                             </RadzenText>
-                            <div class="text-end">
-                                <RadzenText TextStyle="TextStyle.Body1">
-                                    <span class="fw-bold">@dashboardData.CurrentYear.TotalOverhead.ToString("C", CultureInfo.CurrentCulture)</span>
-                                </RadzenText>
-                            </div>
-                        </div>
-
-                        <hr class="my-2" />
-
-                        @if (!isInternAccountSelected)
-                        {
-                            <div class="d-flex justify-content-between">
-                                <RadzenText TextStyle="TextStyle.Body1">@Localizer["InternalTransfers"]</RadzenText>
-                                <div class="text-end">
-                                    <RadzenText TextStyle="TextStyle.Body1">
-                                        <span class="fw-bold">@dashboardData.CurrentYear.InternalTransfers.ToString("C", CultureInfo.CurrentCulture)</span>
-                                    </RadzenText>
-                                </div>
-                            </div>
-
-                            <hr class="my-2" />
-                        }
-
-                        @if (!isInternAccountSelected)
-                        {
-                            <div class="d-flex justify-content-between align-items-center">
-                                <RadzenText TextStyle="TextStyle.Subtitle1">@Localizer["CurrentBalance"]</RadzenText>
-                                <div class="text-end">
-                                    <RadzenText TextStyle="TextStyle.Subtitle1">
-                                        <span class="fw-bold" style="font-size:1.1em;">
-                                            @Math.Abs(dashboardData.CurrentYear.Balance).ToString("C", CultureInfo.CurrentCulture)
-                                            @(dashboardData.CurrentYear.Balance < 0 ? $" {Localizer["Deficit"]}" : "")
-                                        </span>
-                                    </RadzenText>
-                                </div>
-                            </div>
-                        }
-                    </RadzenStack>
-                </RadzenCard>
-            </RadzenStack>
-
-            <RadzenStack Orientation="Orientation.Vertical" Class="home-summary-card-column home-fixed-summary-stack">
-                <RadzenCard Style="height: 100%;">
-                    <RadzenText TextStyle="TextStyle.H5">@Localizer["PriorYear"]</RadzenText>
-                    <RadzenText TextStyle="TextStyle.Subtitle2">@dashboardData.PriorYear.Period</RadzenText>
-
-                    <RadzenStack Gap="0.25rem" Class="mt-2">
-                        <div class="d-flex justify-content-between align-items-center">
-                            <RadzenText TextStyle="TextStyle.Body1">@Localizer["StartingBalance"]</RadzenText>
-                            <div class="text-end">
-                                <RadzenText TextStyle="TextStyle.Body1">
-                                    <span class="fw-bold">
-                                        @Math.Abs(dashboardData.PriorYear.StartingBalance).ToString("C", CultureInfo.CurrentCulture)
-                                        @(dashboardData.PriorYear.StartingBalance < 0 ? $" {Localizer["Deficit"]}" : "")
-                                    </span>
-                                </RadzenText>
-                            </div>
-                        </div>
-
-                        <hr class="my-2" />
-
-                        <div class="d-flex justify-content-between">
-                            <RadzenText TextStyle="TextStyle.Body1">@Localizer["Donations"]</RadzenText>
-                            <div class="text-end">
-                                <RadzenText TextStyle="TextStyle.Body1">
-                                    <span class="fw-bold">@dashboardData.PriorYear.TotalDonations.ToString("C", CultureInfo.CurrentCulture)</span>
-                                </RadzenText>
-                            </div>
-                        </div>
-
-                        @if (dashboardData.PriorYear.SeparateSubfundTotals.Any())
-                        {
-                            <div class="home-donation-subtotals">
-                                <div class="d-flex justify-content-between">
-                                    <RadzenText TextStyle="TextStyle.Body2">
-                                        <AccountTooltipLabel Label="@Localizer["PrimaryAccount"]" AccountName="@dashboardData.SelectedAccount" />
-                                    </RadzenText>
-                                    <div class="text-end">
-                                        <RadzenText TextStyle="TextStyle.Body2">
-                                            <span class="fw-bold">@dashboardData.PriorYear.PrimaryDonations.ToString("C", CultureInfo.CurrentCulture)</span>
-                                        </RadzenText>
-                                    </div>
-                                </div>
-
-                                @foreach (var subfund in dashboardData.PriorYear.SeparateSubfundTotals)
-                                {
-                                    <div class="d-flex justify-content-between">
-                                        <RadzenText TextStyle="TextStyle.Body2">
-                                            <AccountTooltipLabel Label="@Localizer["SubAccount"]" AccountName="@subfund.Key" />
-                                        </RadzenText>
-                                        <div class="text-end">
-                                            <RadzenText TextStyle="TextStyle.Body2">
-                                                <span class="fw-bold">@subfund.Value.ToString("C", CultureInfo.CurrentCulture)</span>
-                                            </RadzenText>
-                                        </div>
-                                    </div>
-                                }
-                            </div>
-                        }
-
-                        <hr class="my-2" />
-
-                        @if (!isInternAccountSelected)
-                        {
-                            <div class="d-flex justify-content-between">
-                                <RadzenText TextStyle="TextStyle.Body1">@Localizer["Expenses"]</RadzenText>
-                                <div class="text-end">
-                                    <RadzenText TextStyle="TextStyle.Body1">
-                                        <span class="fw-bold">@dashboardData.PriorYear.TotalExpenses.ToString("C", CultureInfo.CurrentCulture)</span>
-                                    </RadzenText>
-                                </div>
-                            </div>
-
-                            <hr class="my-2" />
-                        }
-
-                        <div class="d-flex justify-content-between">
-                             <RadzenText TextStyle="TextStyle.Body1">
-                                 <span @ref="priorYearOverheadElement"
-                                       @onmouseenter="@(() => ShowOverheadTooltip(priorYearOverheadElement))"
-                                       @onmouseleave="CloseOverheadTooltip">
-                                     @Localizer["Overhead"] <i class="bi bi-info-circle overhead-tooltip-indicator" aria-hidden="true"></i>
-                                 </span>
-                             </RadzenText>
-                            <div class="text-end">
-                                <RadzenText TextStyle="TextStyle.Body1">
-                                    <span class="fw-bold">@dashboardData.PriorYear.TotalOverhead.ToString("C", CultureInfo.CurrentCulture)</span>
-                                </RadzenText>
-                            </div>
-                        </div>
-
-                        <hr class="my-2" />
-
-                        @if (!isInternAccountSelected)
-                        {
-                            <div class="d-flex justify-content-between">
-                                <RadzenText TextStyle="TextStyle.Body1">@Localizer["InternalTransfers"]</RadzenText>
-                                <div class="text-end">
-                                    <RadzenText TextStyle="TextStyle.Body1">
-                                        <span class="fw-bold">@dashboardData.PriorYear.InternalTransfers.ToString("C", CultureInfo.CurrentCulture)</span>
-                                    </RadzenText>
-                                </div>
-                            </div>
-
-                            <hr class="my-2" />
-                        }
-
-                        @if (!isInternAccountSelected)
-                        {
-                            <div class="d-flex justify-content-between align-items-center">
-                                <RadzenText TextStyle="TextStyle.Subtitle1">@Localizer["EndingBalance"]</RadzenText>
-                                <div class="text-end">
-                                    <RadzenText TextStyle="TextStyle.Subtitle1">
-                                        <span class="fw-bold" style="font-size:1.1em;">
-                                            @Math.Abs(dashboardData.PriorYear.Balance).ToString("C", CultureInfo.CurrentCulture)
-                                            @(dashboardData.PriorYear.Balance < 0 ? $" {Localizer["Deficit"]}" : "")
-                                        </span>
-                                    </RadzenText>
-                                </div>
-                            </div>
-                        }
-                    </RadzenStack>
-                </RadzenCard>
-            </RadzenStack>
+                <FinancialSummaryCard Summary="@dashboardData.CurrentMonth" Title="@Localizer["CurrentMonth"]"
+                                      BalanceLabel="@Localizer["CurrentBalance"]" AccountName="@dashboardData.SelectedAccount"
+                                      IsInternAccount="@isInternAccountSelected" CompactSubtotals="true" />
+                <FinancialSummaryCard Summary="@dashboardData.PriorMonth" Title="@Localizer["PriorMonth"]"
+                                      BalanceLabel="@Localizer["EndingBalance"]" AccountName="@dashboardData.SelectedAccount"
+                                      IsInternAccount="@isInternAccountSelected" />
+                <FinancialSummaryCard Summary="@dashboardData.CurrentYear" Title="@Localizer["CurrentYear"]"
+                                      BalanceLabel="@Localizer["CurrentBalance"]" AccountName="@dashboardData.SelectedAccount"
+                                      IsInternAccount="@isInternAccountSelected" />
+                <FinancialSummaryCard Summary="@dashboardData.PriorYear" Title="@Localizer["PriorYear"]"
+                                      BalanceLabel="@Localizer["EndingBalance"]" AccountName="@dashboardData.SelectedAccount"
+                                      IsInternAccount="@isInternAccountSelected" />
             </div>
 
         </div>
@@ -1056,87 +558,8 @@ else
                                 Class="mt-4">
         @if (accountVisualizationSeries.Any())
         {
-            <RadzenCard class="mt-4">
-                <div class="home-visualization-chart-wrap">
-                <RadzenChart Style="height: 360px; margin-top:0.5rem;">
-                    @if (selectedVisualizationGraphType == VisualizationGraphType.Line)
-                    {
-                        <RadzenLineSeries Data="@accountVisualizationSeries" CategoryProperty="MonthLabel" ValueProperty="DonationTotal" Title="@Localizer["Donations"]">
-                            <RadzenSeriesDataLabels Visible="@showVisualizationLabels" />
-                        </RadzenLineSeries>
-                        @if (isInternAccountSelected)
-                        {
-                            <RadzenLineSeries Data="@accountVisualizationSeries" CategoryProperty="MonthLabel" ValueProperty="OverheadTotal" Title="@Localizer["Overhead"]">
-                                <RadzenSeriesDataLabels Visible="@showVisualizationLabels" />
-                            </RadzenLineSeries>
-                        }
-                        else
-                        {
-                            <RadzenLineSeries Data="@accountVisualizationSeries" CategoryProperty="MonthLabel" ValueProperty="ExpenseTotal" Title="@Localizer["Expenses"]">
-                                <RadzenSeriesDataLabels Visible="@showVisualizationLabels" />
-                            </RadzenLineSeries>
-                        }
-                        @if (!isInternAccountSelected)
-                        {
-                            <RadzenLineSeries Data="@accountVisualizationSeries" CategoryProperty="MonthLabel" ValueProperty="Balance" Title="@Localizer["CurrentBalance"]">
-                                <RadzenSeriesDataLabels Visible="@showVisualizationLabels" />
-                            </RadzenLineSeries>
-                        }
-                    }
-                    else if (selectedVisualizationGraphType == VisualizationGraphType.Area)
-                    {
-                        <RadzenAreaSeries Data="@accountVisualizationSeries" CategoryProperty="MonthLabel" ValueProperty="DonationTotal" Title="@Localizer["Donations"]">
-                            <RadzenSeriesDataLabels Visible="@showVisualizationLabels" />
-                        </RadzenAreaSeries>
-                        @if (isInternAccountSelected)
-                        {
-                            <RadzenAreaSeries Data="@accountVisualizationSeries" CategoryProperty="MonthLabel" ValueProperty="OverheadTotal" Title="@Localizer["Overhead"]">
-                                <RadzenSeriesDataLabels Visible="@showVisualizationLabels" />
-                            </RadzenAreaSeries>
-                        }
-                        else
-                        {
-                            <RadzenAreaSeries Data="@accountVisualizationSeries" CategoryProperty="MonthLabel" ValueProperty="ExpenseTotal" Title="@Localizer["Expenses"]">
-                                <RadzenSeriesDataLabels Visible="@showVisualizationLabels" />
-                            </RadzenAreaSeries>
-                        }
-                        @if (!isInternAccountSelected)
-                        {
-                            <RadzenAreaSeries Data="@accountVisualizationSeries" CategoryProperty="MonthLabel" ValueProperty="Balance" Title="@Localizer["CurrentBalance"]">
-                                <RadzenSeriesDataLabels Visible="@showVisualizationLabels" />
-                            </RadzenAreaSeries>
-                        }
-                    }
-                    else
-                    {
-                        <RadzenColumnSeries Data="@accountVisualizationSeries" CategoryProperty="MonthLabel" ValueProperty="DonationTotal" Title="@Localizer["Donations"]">
-                            <RadzenSeriesDataLabels Visible="@showVisualizationLabels" />
-                        </RadzenColumnSeries>
-                        @if (isInternAccountSelected)
-                        {
-                            <RadzenColumnSeries Data="@accountVisualizationSeries" CategoryProperty="MonthLabel" ValueProperty="OverheadTotal" Title="@Localizer["Overhead"]">
-                                <RadzenSeriesDataLabels Visible="@showVisualizationLabels" />
-                            </RadzenColumnSeries>
-                        }
-                        else
-                        {
-                            <RadzenColumnSeries Data="@accountVisualizationSeries" CategoryProperty="MonthLabel" ValueProperty="ExpenseTotal" Title="@Localizer["Expenses"]">
-                                <RadzenSeriesDataLabels Visible="@showVisualizationLabels" />
-                            </RadzenColumnSeries>
-                        }
-                        @if (!isInternAccountSelected)
-                        {
-                            <RadzenColumnSeries Data="@accountVisualizationSeries" CategoryProperty="MonthLabel" ValueProperty="Balance" Title="@Localizer["CurrentBalance"]">
-                                <RadzenSeriesDataLabels Visible="@showVisualizationLabels" />
-                            </RadzenColumnSeries>
-                        }
-                    }
-                    <RadzenCategoryAxis />
-                    <RadzenValueAxis Formatter="@FormatVisualizationCurrency" />
-                    <RadzenLegend Visible="true" />
-                </RadzenChart>
-                </div>
-            </RadzenCard>
+            <AccountVisualizationChart Data="@accountVisualizationSeries" GraphType="@selectedVisualizationGraphType"
+                                       IsInternAccount="@isInternAccountSelected" ShowLabels="@showVisualizationLabels" />
         }
         </SectionLoadingBoundary>
     }
@@ -1160,10 +583,6 @@ private string InternAccountDisplayName => dashboardData.UserAccounts
     .Select(account => InternAccountUtility.GetAccountSelectorDisplayName(account.Fund, account.InternName))
     .FirstOrDefault() ?? string.Empty;
 
-private ElementReference currentMonthOverheadElement;
-private ElementReference priorMonthOverheadElement;
-private ElementReference currentYearOverheadElement;
-private ElementReference priorYearOverheadElement;
 private ElementReference customOverheadElement;
 
 private FinancialDashboardDto dashboardData = new();
@@ -1218,8 +637,6 @@ private sealed class DatePresetOption
         homeCancellation.Dispose();
     }
 
-private enum VisualizationGraphType { Line, Area, Column }
-
 private sealed class VisualizationGraphTypeOption
 {
     public string Text { get; set; } = string.Empty;
@@ -1228,45 +645,7 @@ private sealed class VisualizationGraphTypeOption
 
 // Missing gift alert state
 private List<Cya2.Application.DTOs.DonorSummaryDto> missingGiftDonors = new();
-private bool showMissingGiftDialog = false;
-
-    private string GetMissingGiftMonthsText()
-    {
-        var months = missingGiftDonors
-            .SelectMany(d => d.MissingMonths)
-            .Select(month => DateTime.TryParseExact(month, "MMMM yyyy", CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed)
-                ? parsed
-                : (DateTime?)null)
-            .Where(month => month.HasValue)
-            .Select(month => new DateTime(month!.Value.Year, month.Value.Month, 1))
-            .Distinct()
-            .OrderBy(month => month)
-            .ToList();
-
-        if (months.Count == 0)
-            return Localizer["ReportedPeriod"];
-
-        var yearGroups = months
-            .GroupBy(month => month.Year)
-            .OrderBy(group => group.Key)
-            .Select(group => JoinWithAnd(group.Select(month => month.ToString("MMMM", CultureInfo.CurrentCulture)).ToList()) + $" {group.Key}")
-            .ToList();
-
-        return JoinWithAnd(yearGroups);
-    }
-
-    private string JoinWithAnd(IReadOnlyList<string> values)
-    {
-        var conjunction = Localizer["And"];
-
-        return values.Count switch
-        {
-            0 => string.Empty,
-            1 => values[0],
-            2 => $"{values[0]} {conjunction} {values[1]}",
-            _ => $"{string.Join(", ", values.Take(values.Count - 1))} {conjunction} {values[^1]}"
-        };
-    }
+private bool showMissingGiftDialog;
 
     private string GetCustomDateRangeDisplay()
     {
@@ -1775,14 +1154,6 @@ private bool showMissingGiftDialog = false;
         }
     }
 
-    private string FormatVisualizationCurrency(object value)
-    {
-        if (value is decimal dec) return dec.ToString("C0", CultureInfo.CurrentCulture);
-        if (value is double dbl) return dbl.ToString("C0", CultureInfo.CurrentCulture);
-        return decimal.TryParse(value?.ToString(), out var parsed)
-            ? parsed.ToString("C0", CultureInfo.CurrentCulture)
-            : 0m.ToString("C0", CultureInfo.CurrentCulture);
-    }
 
     private string ResolveSelectedAccount(FinancialDashboardDto data)
     {

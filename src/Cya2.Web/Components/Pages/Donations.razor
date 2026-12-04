@@ -5,10 +5,10 @@
 @using Microsoft.AspNetCore.Components.Authorization
 @using System.Security.Claims
 @using cya2.Components.Shared
+@using cya2.Components.Donations
 @inject AuthenticationStateProvider AuthStateProvider
 @inject Cya2.Application.Interfaces.ISessionUserStateService SessionUserStateService
 @inject DialogService DialogService
-@inject TooltipService TooltipService
 @inject Cya2.Application.Interfaces.IUserIdResolver UserIdResolver
 @rendermode @(new InteractiveServerRenderMode(prerender: false))
 @inject IStringLocalizer<Resource> Localizer
@@ -26,7 +26,6 @@
 @using DateRangePreset = Cya2.Application.DTOs.DateRangePreset
 @inject IDonationService DonationService
 @inject IDonationPresentationService DonationPresentationService
-@inject IUserAccountContextService UserAccountContextService
 @inject IDateRangeStateService DateRangeStateService
 
 @attribute [StreamRendering]
@@ -394,285 +393,24 @@
     {
         <SectionLoadingBoundary IsLoading="isGridViewLoading" LoadingText="@Localizer["LoadingDonations"]" MinHeight="260px" UseCardSurface="false">
             @* Giving Grid *@
-            <RadzenCard Class="giving-grid-card" Style="margin-top:0.75rem;">
-                <div class="giving-grid-wrapper">
-                <RadzenDataGrid TItem="DonationPivotRowDto"
-                                Data="@pivotRows"
-                                Class="@(useCompactView ? "giving-grid compact-data-grid" : "giving-grid")"
-                                 Dense="@useCompactView"
-                                 AllowPaging="false"
-                                 AllowSorting="false"
-                                 AllowFiltering="false"
-                                 AllowVirtualization="false"
-                                 AllowColumnReorder="false"
-                                 AllowColumnPicking="false"
-                                 ShowColumnMenu="false"
-                                 ShowColumnTitleAsTooltip="false"
-                                 @ref="_givingGridRef"
-                                 CellRender="@OnGivingGridCellRender"
-                                 EmptyText="@GetEmptyText()">
-                    <Columns>
-                        <!-- Donor: header/cell left -->
-                        <RadzenDataGridColumn TItem="DonationPivotRowDto"
-                                              Title="@(Localizer["Donor"])"
-                                              Width="200px"
-                                              Frozen="true"
-                                              FrozenPosition="FrozenColumnPosition.Left"
-                                              OrderIndex="0"
-                                              TextAlign="TextAlign.Left">
-                            <Template Context="row">
-                                @if (row.IsAnonymous)
-                                {
-                                    <span class="anonymous-donor-cell"
-                                          @ref="anonymousDonorElement"
-                                          @onmouseenter="@(() => ShowAnonymousTooltip(anonymousDonorElement, Localizer["AnonymousDonationTooltip"]))"
-                                          @onmouseleave="CloseAnonymousTooltip"
-                                          aria-label="@Localizer["AnonymousDonationTooltip"]">
-                                        <i class="bi bi-lock" aria-hidden="true"></i>
-                                        @Localizer["Anonymous"]
-                                    </span>
-                                }
-                                else
-                                {
-                                    <span class="donor-cell" @onclick="@(() => OnDonorClick(row.DonorId, row.Donor))">@row.Donor</span>
-                                }
-                            </Template>
-                            <FooterTemplate>
-                                <strong>@Localizer["Total"]</strong>
-                            </FooterTemplate>
-                        </RadzenDataGridColumn>
-
-                        @for (var i = 0; i < monthColumns.Count; i++)
-                        {
-                            var month = monthColumns[i];
-                            <!-- Months: header left, cell will be right via CellRender -->
-                            <RadzenDataGridColumn @key="month"
-                                                  TItem="DonationPivotRowDto"
-                                                  Title="@(GetMonthHeader(month))"
-                                                  TextAlign="TextAlign.Left"
-                                                  Width="@MonthColumnWidth"
-                                                  OrderIndex="@(i + 1)">
-                                <Template Context="row">
-                                    @{
-                                        var has = row.Monthly.TryGetValue(month, out var amt);
-                                    }
-                                    @(has && amt != 0m ? amt.ToString("C0") : "")
-                                </Template>
-                                <FooterTemplate>
-                                    @{
-                                        var mt = monthTotals.TryGetValue(month, out var t) ? t : 0m;
-                                    }
-                                    <div style="text-align: right; width: 100%;"><strong>@mt.ToString("C0")</strong></div>
-                                </FooterTemplate>
-                            </RadzenDataGridColumn>
-                        }
-
-                        <!-- Total: header left, cell will be right via CellRender -->
-                        <RadzenDataGridColumn TItem="DonationPivotRowDto"
-                                              Title="@(Localizer["Total"])"
-                                              TextAlign="TextAlign.Left"
-                                              Width="90px"
-                                              OrderIndex="@(monthColumns.Count + 1)">
-                            <Template Context="row">
-                                <strong>@row.Total.ToString("C0")</strong>
-                            </Template>
-                            <FooterTemplate>
-                                <div style="text-align: right; width: 100%;"><strong>@grandTotal.ToString("C0")</strong></div>
-                            </FooterTemplate>
-                        </RadzenDataGridColumn>
-                    </Columns>
-                </RadzenDataGrid>
-                </div>
-            </RadzenCard>
+            <DonationGivingGrid Pivot="@pivot" StartDate="@dateRangeState.StartDate" EndDate="@dateRangeState.EndDate"
+                                Compact="@useCompactView" EmptyText="@GetEmptyText()"
+                                OnDonorSelected="@(row => OnDonorClick(row.DonorId, row.Donor))" />
         </SectionLoadingBoundary>
     }
     else if (currentView == ViewMode.DonationList)
     {
         <SectionLoadingBoundary IsLoading="isListViewLoading" LoadingText="@Localizer["LoadingDonations"]" MinHeight="260px" UseCardSurface="false">
-            <!-- Summary cards and list layout -->
-            <div class="donation-list-layout">
-                <div class="donation-summary-col">
-                    <DonationSummaryCard Donations="@selectedDonations" 
-                                         StartDate="@dateRangeState.StartDate" 
-                                         EndDate="@dateRangeState.EndDate" />
-                </div>
-
-                <div class="donation-grid-col" style="margin-top: 0.5rem;">
-                    <RadzenDataGrid Data="@selectedDonations"
-                                    TItem="DonationRowDto"
-                                    AllowFiltering="true"
-                                    AllowColumnResize="true"
-                                    AllowSorting="true"
-                                    AllowPaging="false"
-                                    Dense="@useCompactView"
-                                    FilterMode="FilterMode.Advanced"
-                                     ShowColumnTitleAsTooltip="false"
-                                    EmptyText="@GetEmptyText()"
-                                    Class="@(useCompactView ? "donation-list compact-data-grid" : "donation-list")">
-                        <Columns>
-                            <RadzenDataGridColumn TItem="DonationRowDto" Property="Date" Title="@(Localizer["Date"])" FormatString="{0:MM/dd/yyyy}" Width="110px" />
-                            <RadzenDataGridColumn TItem="DonationRowDto" Property="Donor" Title="@(Localizer["Donor"])" Width="200px" Frozen="true" FrozenPosition="FrozenColumnPosition.Left">
-                                <Template Context="donation">
-                                    @if (donation.IsAnonymous)
-                                    {
-                                        <span class="anonymous-donor-cell"
-                                              @ref="anonymousDonorElement"
-                                              @onmouseenter="@(() => ShowAnonymousTooltip(anonymousDonorElement, Localizer["AnonymousDonationTooltip"]))"
-                                              @onmouseleave="CloseAnonymousTooltip"
-                                              aria-label="@Localizer["AnonymousDonationTooltip"]">
-                                            <i class="bi bi-lock" aria-hidden="true"></i>
-                                            @Localizer["Anonymous"]
-                                        </span>
-                                    }
-                                    else
-                                    {
-                                        <span class="donor-cell" @onclick="@(() => OnDonorClick(donation.DonorId, donation.Donor))">@donation.Donor</span>
-                                    }
-                                </Template>
-                            </RadzenDataGridColumn>
-                            <RadzenDataGridColumn TItem="DonationRowDto" Property="Amount" Title="@(Localizer["Amount"])" FormatString="{0:C2}" Width="90px" />
-                            <RadzenDataGridColumn TItem="DonationRowDto" Property="TransactionType" Title="@(Localizer["TransactionType"])" Width="110px" />
-                            <RadzenDataGridColumn TItem="DonationRowDto" Property="Frequency" Title="@(Localizer["Frequency"])" Width="100px">
-                                <Template Context="donation">
-                                    @if (!string.IsNullOrEmpty(donation.Frequency))
-                                    {
-                                        <span>@donation.Frequency</span>
-                                    }
-                                </Template>
-                            </RadzenDataGridColumn>
-                        </Columns>
-                    </RadzenDataGrid>
-                    <div style="display:flex;justify-content:flex-end;gap:0.5rem;padding:0.75rem 1rem;font-weight:600;border-top:1px solid var(--rz-border-color);">
-                        <span>@Localizer["Total"]:</span>
-                        <span>@selectedDonations.Sum(d => Convert.ToDecimal(d.Amount)).ToString("C2")</span>
-                    </div>
-                </div>
-            </div>
+            <DonationList Donations="@selectedDonations" StartDate="@dateRangeState.StartDate" EndDate="@dateRangeState.EndDate"
+                          Compact="@useCompactView" EmptyText="@GetEmptyText()"
+                          OnDonorSelected="@(row => OnDonorClick(row.DonorId, row.Donor))" />
         </SectionLoadingBoundary>
     }
     else
     {
         <SectionLoadingBoundary IsLoading="isGraphViewLoading" LoadingText="@Localizer["LoadingDonations"]" MinHeight="280px" UseCardSurface="false">
-            <RadzenCard Style="margin-top:0.75rem;">
-                <RadzenStack Orientation="Orientation.Vertical" Gap="0.5rem">
-                  
-
-                    <RadzenCard Style="padding:0.75rem; background:#fafafa; border:1px solid #e5e7eb;">
-                        <RadzenStack Orientation="Orientation.Horizontal" Gap="1rem" Wrap="FlexWrap.Wrap" AlignItems="AlignItems.Center">
-                            <div style="display:flex; align-items:center; gap:0.5rem;">
-                                <RadzenLabel Text=@Localizer["GraphType"] />
-                                <RadzenDropDown TValue="DonationGraphType"
-                                                Data="@donationGraphTypeOptions"
-                                                TextProperty="Text"
-                                                ValueProperty="Value"
-                                                @bind-Value="selectedDonationGraphType"
-                                                Style="width:180px;" />
-                            </div>
-                                               <div style="display:flex; align-items:center; gap:0.5rem;">
-                                <RadzenCheckBox TValue="bool" @bind-Value="showGraphLabels" />
-                                <RadzenLabel Text=@Localizer["ShowLabels"] />
-                            </div>
-
-                            <div style="display:flex; align-items:center; gap:0.5rem; margin-left:auto;">
-                                <RadzenSwitch TValue="bool" Class="frequency-view-switch" Value="@showFrequencyPreset" Change="OnFrequencyPresetChanged" />
-                                <RadzenLabel Text=@Localizer["FrequencyView"] />
-                                <span style="font-size:0.8rem; color:#666; margin-left:0.5rem;">@Localizer["NonMonthlyIncludesSporadicAndOneTimeDonations"]</span>
-                            </div>
-                   
-                    </RadzenStack> 
-                  
-                    </RadzenCard>
-                   
-                    @if (totalMonthlyDonationSeries.Any() || monthlyDonationSeriesByFrequency.Any())
-                    {
-                        <RadzenText TextStyle="TextStyle.Body1" Style="font-weight:600;">@Localizer["MonthlyDonations"]</RadzenText>
-                        <RadzenText TextStyle="TextStyle.Subtitle2">@Localizer["DateRange"]</RadzenText>
-                        <RadzenText TextStyle="TextStyle.Body2" Style="color:#666;">
-                            @dateRangeState.StartDate.ToString("MM/dd/yyyy") - @dateRangeState.EndDate.ToString("MM/dd/yyyy")
-                        </RadzenText>     
-                        <div class="donations-main-chart">
-                        <RadzenChart @key="graphRenderKey" Style="height: 360px;">
-                            @if (!showFrequencyPreset)
-                            {
-                                @if (selectedDonationGraphType == DonationGraphType.Line)
-                                {
-                                    <RadzenLineSeries Data="@totalMonthlyDonationSeries"
-                                                      CategoryProperty="MonthLabel"
-                                                      ValueProperty="Total"
-                                                      Title="Total">
-                                        <RadzenSeriesDataLabels Visible="@showGraphLabels" />
-                                        <RadzenMarkers Visible="true" MarkerType="MarkerType.Circle" />
-                                    </RadzenLineSeries>
-                                }
-                                else if (selectedDonationGraphType == DonationGraphType.Area)
-                                {
-                                    <RadzenAreaSeries Data="@totalMonthlyDonationSeries"
-                                                      CategoryProperty="MonthLabel"
-                                                      ValueProperty="Total"
-                                                      Title="Total">
-                                        <RadzenSeriesDataLabels Visible="@showGraphLabels" />
-                                        <RadzenMarkers Visible="true" MarkerType="MarkerType.Circle" />
-                                    </RadzenAreaSeries>
-                                }
-                                else
-                                {
-                                    <RadzenColumnSeries Data="@totalMonthlyDonationSeries"
-                                                        CategoryProperty="MonthLabel"
-                                                        ValueProperty="Total"
-                                                        Title="Total">
-                                        <RadzenSeriesDataLabels Visible="@showGraphLabels" />
-                                    </RadzenColumnSeries>
-                                }
-                            }
-
-                            @if (showFrequencyPreset)
-                            {
-                                @foreach (var frequencySeries in monthlyDonationSeriesByFrequency)
-                                {
-                                    @if (selectedDonationGraphType == DonationGraphType.Line)
-                                    {
-                                        <RadzenLineSeries Data="@frequencySeries.Value"
-                                                          CategoryProperty="MonthLabel"
-                                                          ValueProperty="Total"
-                                                          Title="@frequencySeries.Key">
-                                            <RadzenSeriesDataLabels Visible="@showGraphLabels" />
-                                            <RadzenMarkers Visible="true" MarkerType="MarkerType.Circle" />
-                                        </RadzenLineSeries>
-                                    }
-                                    else if (selectedDonationGraphType == DonationGraphType.Area)
-                                    {
-                                        <RadzenAreaSeries Data="@frequencySeries.Value"
-                                                          CategoryProperty="MonthLabel"
-                                                          ValueProperty="Total"
-                                                          Title="@frequencySeries.Key">
-                                            <RadzenSeriesDataLabels Visible="@showGraphLabels" />
-                                            <RadzenMarkers Visible="true" MarkerType="MarkerType.Circle" />
-                                        </RadzenAreaSeries>
-                                    }
-                                    else
-                                    {
-                                        <RadzenColumnSeries Data="@frequencySeries.Value"
-                                                            CategoryProperty="MonthLabel"
-                                                            ValueProperty="Total"
-                                                            Title="@frequencySeries.Key">
-                                            <RadzenSeriesDataLabels Visible="@showGraphLabels" />
-                                        </RadzenColumnSeries>
-                                    }
-                                }
-                            }
-                            <RadzenCategoryAxis />
-                            <RadzenValueAxis Formatter="@FormatUsdWholeDollars" />
-                            <RadzenLegend Visible="true" />
-                        </RadzenChart>
-                        </div>
-                        <RadzenText TextStyle="TextStyle.Caption" Style="color:#666;">@Localizer["HorizontalaxisMonthVerticalaxisTotalDonationsUSD"]</RadzenText>
-                    }
-                    else
-                    {
-                        <div class="text-muted">@GetEmptyText()</div>
-                    }
-                </RadzenStack>
-            </RadzenCard>
+            <DonationChart Pivot="@pivot" Donations="@selectedDonations" StartDate="@dateRangeState.StartDate" EndDate="@dateRangeState.EndDate"
+                           SelectionKey="@(selectedAccount + "|" + selectedSubAccount)" EmptyText="@GetEmptyText()" State="@donationChartState" />
         </SectionLoadingBoundary>
     }
 </RadzenStack>
@@ -695,34 +433,13 @@
     private string InternAccountDisplayName => donationData.UserAccounts
         .Select(account => InternAccountUtility.GetAccountSelectorDisplayName(account.Fund, account.InternName))
         .FirstOrDefault() ?? string.Empty;
-    private List<string> lastRawDonationFunds = new();
-
     // SubAccount support
     private bool showSubAccountDropdown = false;
     private List<SubAccountOptionDto> subAccountOptions = new();
-    private List<string> currentFundNamesForSelection = new();
-    private Dictionary<string, int> subFundToPrimaryAccountId = new(StringComparer.OrdinalIgnoreCase);
 
     private enum ViewMode { GivingGrid, DonationList, Graphs }
-    private enum DonationGraphType { Line, Area, Column }
-
-    private sealed class DonationGraphTypeOption
-    {
-        public string Text { get; set; } = string.Empty;
-        public DonationGraphType Value { get; set; }
-    }
-
     private ViewMode currentView = ViewMode.GivingGrid;
-    private DonationGraphType selectedDonationGraphType = DonationGraphType.Line;
-    private bool showGraphLabels = true;
-    private bool showFrequencyPreset = false;
     private bool useCompactView = false;
-    private readonly List<DonationGraphTypeOption> donationGraphTypeOptions =
-    [
-        new() { Text = "Line", Value = DonationGraphType.Line },
-        new() { Text = "Area", Value = DonationGraphType.Area },
-        new() { Text = "Column", Value = DonationGraphType.Column }
-    ];
 
     private bool isGridViewLoading => isLoading && currentView == ViewMode.GivingGrid;
     private bool isListViewLoading => isLoading && currentView == ViewMode.DonationList;
@@ -730,61 +447,8 @@
 
     private void SetView(ViewMode mode) => currentView = mode;
 
-    private readonly List<DateTime> monthColumns = new();
-    private readonly List<DonationPivotRowDto> pivotRows = new();
-    private readonly Dictionary<DateTime, decimal> monthTotals = new();
-    private readonly List<MonthlyDonationChartPoint> totalMonthlyDonationSeries = new();
-    private readonly Dictionary<string, List<MonthlyDonationChartPoint>> monthlyDonationSeriesByFrequency = new(StringComparer.OrdinalIgnoreCase);
-    private decimal grandTotal = 0m;
-    private string graphRenderKey = string.Empty;
-
-    private sealed class MonthlyDonationChartPoint
-    {
-        public string MonthLabel { get; set; } = string.Empty;
-        public decimal Total { get; set; }
-    }
-
-    private RadzenDataGrid<DonationPivotRowDto>? _givingGridRef;
-    private bool _needReloadGivingGrid = false;
-
-    private string MonthColumnWidth => "90px";
-
-    private string GetMonthHeader(DateTime m)
-    {
-        var singleYear = dateRangeState.StartDate.Year == dateRangeState.EndDate.Year;
-        return singleYear ? m.ToString("MMM") : m.ToString("MMM yy");
-    }
-
-    private string FormatUsdWholeDollars(object value)
-    {
-        if (value is decimal dec)
-        {
-            return dec.ToString("C0");
-        }
-
-        if (value is double dbl)
-        {
-            return dbl.ToString("C0");
-        }
-
-        if (value is float flt)
-        {
-            return flt.ToString("C0");
-        }
-
-        if (decimal.TryParse(value?.ToString(), out var parsed))
-        {
-            return parsed.ToString("C0");
-        }
-
-        return "$0";
-    }
-
-    private void OnFrequencyPresetChanged(bool isChecked)
-    {
-        showFrequencyPreset = isChecked;
-        StateHasChanged();
-    }
+    private DonationPivotResultDto pivot = new();
+    private readonly DonationChart.ViewState donationChartState = new();
 
     // Use IDateRangeStateService for centralized date management
     private DateRangeStateDto dateRangeState = new();
@@ -885,8 +549,6 @@
              selectedSubAccount = dto.SelectedSubAccount;
              showSubAccountDropdown = dto.ShowSubAccountDropdown;
              subAccountOptions = dto.SubAccountOptions;
-             currentFundNamesForSelection = dto.FundNamesForSelection;
-             lastRawDonationFunds = dto.RawDonationFunds;
             currentAccount = dtoUserAccounts.FirstOrDefault(a => a.SelectionKey == selectedAccount);
             donations = dtoDonations;
 
@@ -945,8 +607,6 @@
             selectedDonations = DonationPresentationService.FilterByDateRange(donations, dateRangeState.StartDate, dateRangeState.EndDate);
             BuildPivot();
 
-            // Mark that we need to reload the giving grid once the component has rendered and the grid ref is available
-            _needReloadGivingGrid = true;
         }
         catch (Exception)
         {
@@ -967,23 +627,6 @@
         _isDisposed = true;
     }
 
-    protected override async Task OnAfterRenderAsync(bool firstRender)
-    {
-        if (_needReloadGivingGrid && _givingGridRef is not null && currentView == ViewMode.GivingGrid)
-        {
-            try
-            {
-                await _givingGridRef.Reload();
-            }
-            catch { }
-            finally
-            {
-                _needReloadGivingGrid = false;
-            }
-        }
-
-        await base.OnAfterRenderAsync(firstRender);
-    }
 
     private async Task OnPresetChanged(object? args)
     {
@@ -1057,15 +700,6 @@
         await LoadDonationsData(selectedAccount, selectedSubAccount, explicitSelection: true);
     }
 
-    // ensure user id resolution used when fetching donation data
-    private async Task EnsureDonationDataForSelectedAccount()
-    {
-        var authState = await AuthStateProvider.GetAuthenticationStateAsync();
-        var user = authState.User;
-        var userId = UserIdResolver.ResolveUserId(user, SessionUserStateService.CurrentUserId);
-        // ...use userId when calling services as needed
-    }
-
     private async Task selectDateRange()
     {
         try
@@ -1080,15 +714,7 @@
             // Reload data for the new date range instead of only filtering the currently loaded in-memory list.
             await LoadDonationsData(selectedAccount, selectedSubAccount);
 
-            // Ensure UI updates after loading data. If we're showing the grid, reload it to force the pivot to render.
-            if (currentView == ViewMode.GivingGrid && _givingGridRef is not null)
-            {
-                await _givingGridRef.Reload();
-            }
-            else
-            {
-                await InvokeAsync(StateHasChanged);
-            }
+            await InvokeAsync(StateHasChanged);
         }
         catch (Exception)
         {
@@ -1098,176 +724,7 @@
 
     private void BuildPivot()
     {
-        var pivot = DonationPresentationService.BuildPivot(selectedDonations, dateRangeState.StartDate, dateRangeState.EndDate, Localizer["Unknown"]);
-
-        monthColumns.Clear();
-        monthColumns.AddRange(pivot.MonthColumns);
-
-        pivotRows.Clear();
-        pivotRows.AddRange(pivot.Rows);
-
-        monthTotals.Clear();
-        foreach (var kv in pivot.MonthTotals)
-        {
-            monthTotals[kv.Key] = kv.Value;
-        }
-
-        grandTotal = pivot.GrandTotal;
-        BuildMonthlyDonationSeries();
-    }
-
-    private void BuildMonthlyDonationSeries()
-    {
-        totalMonthlyDonationSeries.Clear();
-        monthlyDonationSeriesByFrequency.Clear();
-
-        foreach (var month in monthColumns)
-        {
-            var monthTotal = monthTotals.TryGetValue(month, out var total) ? total : 0m;
-            var roundedMonthTotal = Math.Round(monthTotal, 0, MidpointRounding.AwayFromZero);
-
-            totalMonthlyDonationSeries.Add(new MonthlyDonationChartPoint
-            {
-                MonthLabel = GetMonthHeader(month),
-                Total = roundedMonthTotal
-            });
-        }
-
-        if (!selectedDonations.Any())
-        {
-            UpdateGraphRenderKey();
-            return;
-        }
-
-        var groupedByFrequency = selectedDonations
-            .GroupBy(d => CanonicalFrequencyLabel(d.Frequency))
-            .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
-
-        foreach (var frequencyGroup in groupedByFrequency.OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase))
-        {
-            var byMonth = frequencyGroup
-                .Value
-                .GroupBy(d => new DateTime(d.Date.Year, d.Date.Month, 1))
-                .ToDictionary(
-                    g => g.Key,
-                    g => Math.Round(g.Sum(d => Convert.ToDecimal(d.Amount)), 0, MidpointRounding.AwayFromZero));
-
-            var frequencySeries = new List<MonthlyDonationChartPoint>();
-
-        foreach (var month in monthColumns)
-        {
-                var total = byMonth.TryGetValue(month, out var monthTotal) ? monthTotal : 0m;
-
-                frequencySeries.Add(new MonthlyDonationChartPoint
-                {
-                    MonthLabel = GetMonthHeader(month),
-                    Total = total
-                });
-            }
-
-            monthlyDonationSeriesByFrequency[frequencyGroup.Key] = frequencySeries;
-        }
-
-        if (!monthlyDonationSeriesByFrequency.ContainsKey("Monthly"))
-        {
-            monthlyDonationSeriesByFrequency["Monthly"] = BuildZeroMonthlySeries();
-        }
-
-        if (!monthlyDonationSeriesByFrequency.ContainsKey("Non Monthly"))
-        {
-            monthlyDonationSeriesByFrequency["Non Monthly"] = BuildZeroMonthlySeries();
-        }
-
-        var ordered = monthlyDonationSeriesByFrequency
-            .OrderBy(kv => GetFrequencySeriesOrder(kv.Key))
-            .ThenBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase)
-            .ToList();
-
-        monthlyDonationSeriesByFrequency.Clear();
-        foreach (var item in ordered)
-        {
-            monthlyDonationSeriesByFrequency[item.Key] = item.Value;
-        }
-
-        UpdateGraphRenderKey();
-
-    }
-
-    private void UpdateGraphRenderKey()
-    {
-        graphRenderKey = string.Create(
-            System.Globalization.CultureInfo.InvariantCulture,
-            $"{selectedAccount}|{selectedSubAccount}|{dateRangeState.StartDate:yyyyMMdd}|{dateRangeState.EndDate:yyyyMMdd}|{monthColumns.Count}|{totalMonthlyDonationSeries.Count}|{monthlyDonationSeriesByFrequency.Count}|{showFrequencyPreset}");
-    }
-
-    private string CanonicalFrequencyLabel(string? frequency)
-    {
-        var trimmed = string.IsNullOrWhiteSpace(frequency) ? "Unspecified" : frequency.Trim();
-        var normalized = NormalizeFrequency(trimmed);
-
-        if (normalized is "onetime" or "sporadic")
-        {
-            return "Non Monthly";
-        }
-
-        if (normalized == "quarterly")
-        {
-            return "Quarterly";
-        }
-
-        if (normalized == "monthly")
-        {
-            return "Monthly";
-        }
-
-        return trimmed;
-    }
-
-    private List<MonthlyDonationChartPoint> BuildZeroMonthlySeries()
-    {
-        return monthColumns
-            .Select(m => new MonthlyDonationChartPoint
-            {
-                MonthLabel = GetMonthHeader(m),
-                Total = 0m
-            })
-            .ToList();
-    }
-
-    private static string NormalizeFrequency(string value)
-    {
-        return value
-            .Replace(" ", string.Empty, StringComparison.Ordinal)
-            .Replace("-", string.Empty, StringComparison.Ordinal)
-            .ToLowerInvariant();
-    }
-
-    private int GetFrequencySeriesOrder(string key)
-    {
-        var normalized = NormalizeFrequency(key);
-        return normalized switch
-        {
-            "monthly" => 0,
-            "quarterly" => 1,
-            "nonmonthly" => 2,
-            _ => 3
-        };
-    }
-
-    private void OnGivingGridCellRender(DataGridCellRenderEventArgs<DonationPivotRowDto> args)
-    {
-        if (args.Column?.OrderIndex is int idx && idx >= 1)
-        {
-            var style = "text-align: right !important;";
-            if (args.Attributes.TryGetValue("style", out var existing) && existing is string s && !string.IsNullOrWhiteSpace(s))
-            {
-                args.Attributes["style"] = s.EndsWith(";") ? s + style : s + ";" + style;
-            }
-            else
-            {
-                args.Attributes["style"] = style;
-            }
-        }
+        pivot = DonationPresentationService.BuildPivot(selectedDonations, dateRangeState.StartDate, dateRangeState.EndDate, Localizer["Unknown"]);
     }
 
     private string GetEmptyText()
@@ -1275,23 +732,6 @@
         return string.IsNullOrWhiteSpace(selectedAccount)
             ? Localizer["PleaseSelectAnAccount"]
             : Localizer["NoDonationsFound"]; 
-    }
-
-    private ElementReference anonymousDonorElement;
-
-    private void ShowAnonymousTooltip(ElementReference element, string message)
-    {
-        TooltipService.Open(element, message, new TooltipOptions
-        {
-            Position = TooltipPosition.Bottom,
-            Duration = 10000,
-            CssClass = "tooltip-information"
-        });
-    }
-
-    private void CloseAnonymousTooltip()
-    {
-        TooltipService.Close();
     }
 
     private async Task OnDonorClick(long donorId, string? donorName)

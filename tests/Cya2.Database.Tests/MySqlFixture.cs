@@ -27,7 +27,7 @@ public sealed class MySqlFixture : IAsyncLifetime
         try
         {
             var started = await RunAsync("docker", ["run", "--detach", "--rm", "--name", _container,
-                "--publish", "127.0.0.1::3306", "--env", "MYSQL_ROOT_PASSWORD", "--env", "MYSQL_ROOT_HOST=%", "mysql:8.0.40"],
+                "--publish", "127.0.0.1::3306", "--env", "MYSQL_ROOT_PASSWORD", "--env", "MYSQL_ROOT_HOST=%", "mysql:8.4.11"],
                 new Dictionary<string, string> { ["MYSQL_ROOT_PASSWORD"] = _password }, TimeSpan.FromMinutes(5));
             if (started.ExitCode != 0) throw new InvalidOperationException("Unable to start disposable MySQL container. Check Docker and image availability.");
             _started = true;

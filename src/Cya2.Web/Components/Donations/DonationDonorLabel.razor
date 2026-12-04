@@ -1,0 +1,32 @@
+@inject IStringLocalizer<Resource> Localizer
+@inject TooltipService TooltipService
+
+@if (IsAnonymous)
+{
+    <span class="anonymous-donor-cell" @ref="anonymousDonorElement"
+          @onmouseenter="ShowAnonymousTooltip" @onmouseleave="CloseAnonymousTooltip"
+          aria-label="@Localizer["AnonymousDonationTooltip"]">
+        <i class="bi bi-lock" aria-hidden="true"></i>
+        @Localizer["Anonymous"]
+    </span>
+}
+else
+{
+    <span class="donor-cell" @onclick="OnClick">@DonorName</span>
+}
+
+@code {
+    [Parameter] public bool IsAnonymous { get; set; }
+    [Parameter] public string DonorName { get; set; } = string.Empty;
+    [Parameter] public EventCallback OnClick { get; set; }
+    private ElementReference anonymousDonorElement;
+
+    private void ShowAnonymousTooltip() => TooltipService.Open(anonymousDonorElement, Localizer["AnonymousDonationTooltip"], new TooltipOptions
+    {
+        Position = TooltipPosition.Bottom,
+        Duration = 10000,
+        CssClass = "tooltip-information"
+    });
+
+    private void CloseAnonymousTooltip() => TooltipService.Close();
+}

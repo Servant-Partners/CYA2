@@ -1,5 +1,6 @@
 using cya2.Components;
 using cya2.Middleware;
+using cya2.Services;
 using Cya2.Core.Interfaces;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
@@ -45,6 +46,7 @@ public static class WebEndpointExtensions
         {
             logger.LogDebug("Login endpoint invoked. TraceId={TraceId}", ctx.TraceIdentifier);
 
+            ctx.RequestServices.GetRequiredService<BrowserSessionStore>().Revoke(ctx.User);
             await ctx.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
 
             foreach (var cookie in ctx.Request.Cookies.Keys)
@@ -102,17 +104,7 @@ public static class WebEndpointExtensions
             return Results.Challenge(props, new[] { GoogleDefaults.AuthenticationScheme });
         }).RequireRateLimiting("AuthPolicy");
 
-        endpoints.MapGet("/logout", async (HttpContext ctx) =>
-        {
-            await ctx.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
-            var returnUrl = ctx.Request.Query["returnUrl"].ToString();
-            if (!RedirectHttpResult.IsLocalUrl(returnUrl))
-            {
-                returnUrl = "/logged-out";
-            }
-
-            return Results.LocalRedirect(returnUrl);
-        }).RequireAuthorization().RequireRateLimiting("AuthPolicy");
+        endpoints.MapSessionEndpoints();
 
         endpoints.MapGet("/api/antiforgery-token", (HttpContext ctx, IAntiforgery antiforgery, ILogger<Program> logger) =>
         {

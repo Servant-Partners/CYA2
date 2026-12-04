@@ -165,39 +165,85 @@ public sealed class DonorSelectionTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task InternSelections_SharedSourceFundKeepDistinctCacheEntries(bool ranged)
+    [InlineData(false, "source-001", "source-002")]
+    [InlineData(true, "source-001", "source-002")]
+    [InlineData(false, "Source-001", "source-001")]
+    [InlineData(true, "Source-001", "source-001")]
+    public async Task InternSelections_SharedSourceFundKeepDistinctCacheEntries(bool ranged, string firstSourceId, string secondSourceId)
     {
         var repository = new DonationRepositoryStub();
         repository.InternDonation.Fund = "Shared";
-        repository.InternDonations["First Intern"] = repository.InternDonation;
-        repository.InternDonations["Second Intern"] = new DonationRecord { Id = 5, DonorId = 5, AccountName = "Second donor", DonorDisplayName = "Second donor", Fund = "Shared", Date = new DateTime(2025, 3, 1), Amount = 20 };
+        repository.InternDonations[firstSourceId] = [repository.InternDonation];
+        repository.InternDonations[secondSourceId] = [new DonationRecord { Id = 5, DonorId = 5, AccountName = "Second donor", DonorDisplayName = "Second donor", Fund = "Shared", Date = new DateTime(2025, 3, 1), Amount = 20 }];
         var service = CreateService(repository);
         var range = ranged ? new DateRange(new DateTime(2025, 1, 1), new DateTime(2025, 12, 31)) : null;
 
-        var first = await service.GetDonorSummariesForSelectionAsync(new AccountOptionDto { AccountId = 42, Fund = "Shared", InternName = "First Intern" }, "All", range, "7");
-        var second = await service.GetDonorSummariesForSelectionAsync(new AccountOptionDto { AccountId = 43, Fund = "Shared", InternName = "Second Intern" }, "All", range, "7");
+        var first = await service.GetDonorSummariesForSelectionAsync(new AccountOptionDto { AccountId = 42, Fund = "Shared", InternName = firstSourceId }, "All", range, "7");
+        var second = await service.GetDonorSummariesForSelectionAsync(new AccountOptionDto { AccountId = 43, Fund = "Shared", InternName = secondSourceId }, "All", range, "7");
 
         Assert.Equal("Intern donor", Assert.Single(first).Name);
         Assert.Equal("Second donor", Assert.Single(second).Name);
     }
 
-    [Fact]
-    public async Task AccountSummary_SharedFundAcrossInternIdentities_CurrentlyReusesFirstSummary()
+    [Theory]
+    [InlineData("source-001", "source-002", 43, "7")]
+    [InlineData("source-001", "source-002", 43, "8")]
+    [InlineData("Source-001", "source-001", 42, "7")]
+    public async Task AccountSummary_SharedFundKeepsInternSourceIdentitiesIsolated(string firstSourceId, string secondSourceId, int secondAccountId, string secondUserId)
     {
         var repository = new DonationRepositoryStub();
         repository.InternDonation.Fund = "Shared";
-        repository.InternDonations["First Intern"] = repository.InternDonation;
-        repository.InternDonations["Second Intern"] = new DonationRecord { Id = 5, DonorId = 5, AccountName = "Second donor", DonorDisplayName = "Second donor", Fund = "Shared", Date = new DateTime(2025, 3, 1), Amount = 20 };
+        repository.InternDonations[firstSourceId] = [repository.InternDonation];
+        repository.InternDonations[secondSourceId] = [new DonationRecord { Id = 5, DonorId = 5, AccountName = "Second donor", DonorDisplayName = "Second donor", Fund = "Shared", Date = new DateTime(2025, 3, 1), Amount = 20 }];
         var service = CreateService(repository);
         var range = new DateRange(new DateTime(2025, 1, 1), new DateTime(2025, 12, 31));
+        var firstAccount = new AccountOptionDto { AccountId = 42, Fund = "Shared", InternName = firstSourceId };
+        var secondAccount = new AccountOptionDto { AccountId = secondAccountId, Fund = "Shared", InternName = secondSourceId };
 
-        var first = await service.GetDonorSummariesForAccountAsync(new AccountOptionDto { AccountId = 42, Fund = "Shared", InternName = "First Intern" }, range, "7");
-        var second = await service.GetDonorSummariesForAccountAsync(new AccountOptionDto { AccountId = 43, Fund = "Shared", InternName = "Second Intern" }, range, "8");
+        var first = await service.GetDonorSummariesForAccountAsync(firstAccount, range, "7");
+        var second = await service.GetDonorSummariesForAccountAsync(secondAccount, range, secondUserId);
+        var firstAgain = await service.GetDonorSummariesForAccountAsync(firstAccount, range, "7");
+        var secondAgain = await service.GetDonorSummariesForAccountAsync(secondAccount, range, secondUserId);
 
-        Assert.Equal("Intern donor", Assert.Single(first).Name);
-        Assert.Equal("Intern donor", Assert.Single(second).Name);
+        AssertSummary(first, 4, "Intern donor", 10m);
+        AssertSummary(second, 5, "Second donor", 20m);
+        AssertSummary(firstAgain, 4, "Intern donor", 10m);
+        AssertSummary(secondAgain, 5, "Second donor", 20m);
+        Assert.Equal(0, repository.FundReadCount);
+
+        static void AssertSummary(List<DonorSummaryDto> summaries, long donorId, string name, decimal total)
+        {
+            var summary = Assert.Single(summaries);
+            Assert.Equal(donorId, summary.DonorId);
+            Assert.Equal(name, summary.Name);
+            Assert.Equal(total, summary.Total);
+        }
+    }
+
+    [Fact]
+    public async Task MissingGiftWarnings_SharedFundDoNotReuseAnotherInternSummary()
+    {
+        var repository = new DonationRepositoryStub();
+        repository.InternDonations["source-001"] = History(4, 1, 2, 4);
+        repository.InternDonations["source-002"] = History(5, 1, 2, 3, 4);
+        var service = CreateService(repository);
+        var range = new DateRange(new DateTime(2025, 1, 1), new DateTime(2025, 6, 30));
+        var firstAccount = new AccountOptionDto { AccountId = 42, Fund = "Shared", InternName = "source-001" };
+        var secondAccount = new AccountOptionDto { AccountId = 43, Fund = "Shared", InternName = "source-002" };
+
+        var first = Assert.Single(await service.GetMissingGiftDonorsAsync(firstAccount, range));
+        Assert.Equal(4, first.DonorId);
+        Assert.True(first.HasMissingGiftAlert);
+        Assert.Equal(new DateTime(2025, 3, 1).ToString("MMMM yyyy"), Assert.Single(first.MissingMonths));
+        Assert.Empty(await service.GetMissingGiftDonorsAsync(secondAccount, range));
+        Assert.Empty(await service.GetMissingGiftDonorsAsync(secondAccount, range));
+        Assert.Equal(4, Assert.Single(await service.GetMissingGiftDonorsAsync(firstAccount, range)).DonorId);
+
+        static List<DonationRecord> History(int donorId, params int[] months) => months.Select(month => new DonationRecord
+        {
+            Id = donorId * 10 + month, DonorId = donorId, DonorDisplayName = $"Synthetic donor {donorId}",
+            Fund = "Shared", Date = new DateTime(2025, month, 15), Amount = 10, Frequency = DonorFrequency.Monthly
+        }).ToList();
     }
 
     [Fact]
@@ -210,7 +256,7 @@ public sealed class DonorSelectionTests
         var range = new DateRange(new DateTime(2025, 1, 1), new DateTime(2025, 12, 31));
 
         var before = await service.GetDonorSummariesForSelectionAsync(account, "All", range, "7");
-        repository.InternDonations["Example Intern"] = new DonationRecord { Id = 5, DonorId = 5, AccountName = "Replacement donor", DonorDisplayName = "Replacement donor", Fund = "Shared", Date = new DateTime(2025, 3, 1), Amount = 20 };
+        repository.InternDonations["Example Intern"] = [new DonationRecord { Id = 5, DonorId = 5, AccountName = "Replacement donor", DonorDisplayName = "Replacement donor", Fund = "Shared", Date = new DateTime(2025, 3, 1), Amount = 20 }];
         versions.Invalidate(CacheDataDomains.Authorization);
         var after = await service.GetDonorSummariesForSelectionAsync(account, "All", range, "7");
 
@@ -231,7 +277,11 @@ public sealed class DonorSelectionTests
     private sealed class FactStub(DonationRepositoryStub repository) : IAccountFactDataService
     {
         public Task<DonationCalculationData> GetDonationDataAsync(UserAccountContextAccount account, string userId, DateTime startDate, DateTime endDate, CancellationToken cancellationToken = default)
-            => Task.FromResult(new DonationCalculationData { Donations = string.IsNullOrWhiteSpace(account.InternName) ? repository.Donations : [repository.GetInternDonation(account.InternName)], SubAccounts = repository.SubAccounts });
+            => Task.FromResult(new DonationCalculationData
+            {
+                Donations = string.IsNullOrWhiteSpace(account.InternName) ? repository.Donations : repository.GetInternDonations(account.InternName),
+                SubAccounts = string.IsNullOrWhiteSpace(account.InternName) ? repository.SubAccounts : []
+            });
         public Task<List<AccountingRecord>> GetAccountingDataAsync(UserAccountContextAccount account, string userId, DateTime startDate, DateTime endDate, CancellationToken cancellationToken = default) => Task.FromResult(new List<AccountingRecord>());
     }
 
@@ -240,14 +290,14 @@ public sealed class DonorSelectionTests
         public List<SubAccount> SubAccounts { get; } = [new(42, "Merged", "Merged") { Id = 1 }, new(42, "Separate", "Separate") { Id = 2 }];
         public List<DonationRecord> Donations { get; } = [Row(1, "Primary"), Row(2, "Merged"), Row(3, "Separate")];
         public DonationRecord InternDonation { get; } = Row(4, "Intern donor");
-        public Dictionary<string, DonationRecord> InternDonations { get; } = new(StringComparer.Ordinal);
-        public DonationRecord GetInternDonation(string name) => InternDonations.TryGetValue(name, out var donation) ? donation : InternDonation;
+        public Dictionary<string, List<DonationRecord>> InternDonations { get; } = new(StringComparer.Ordinal);
+        public List<DonationRecord> GetInternDonations(string sourceId) => InternDonations.TryGetValue(sourceId, out var donations) ? donations : [InternDonation];
         public string? LastInternName { get; private set; }
         public int FundReadCount { get; private set; }
         private static DonationRecord Row(int id, string name) => new() { Id = id, DonorId = id, AccountName = name, DonorDisplayName = name, Fund = name, Date = new DateTime(2025, 3, 1), Amount = 10 };
         public Task<List<SubAccount>> GetSubAccountsByAccountIdAsync(int accountId) => Task.FromResult(SubAccounts);
         public Task<List<DonationRecord>> GetDonationsByFundsAsync(IEnumerable<string> funds) { FundReadCount++; return Task.FromResult(Donations.Where(d => funds.Contains(d.Fund, StringComparer.OrdinalIgnoreCase)).ToList()); }
-        public Task<List<DonationRecord>> GetInternDonationsByInternNameAndDateRangeAsync(string internName, DateTime start, DateTime end) { LastInternName = internName; return Task.FromResult(new List<DonationRecord> { GetInternDonation(internName) }); }
+        public Task<List<DonationRecord>> GetInternDonationsByInternNameAndDateRangeAsync(string internName, DateTime start, DateTime end) { LastInternName = internName; return Task.FromResult(GetInternDonations(internName)); }
         public Task<List<DonationRecord>> GetDonationsByAccountAsync(int id, string fund) => throw new NotImplementedException();
         public Task<List<DonationRecord>> GetDonationsByFundsAndDateRangeAsync(IEnumerable<string> funds, DateTime start, DateTime end) => throw new NotImplementedException();
         public Task<List<DonationRecord>> GetDonationsByFundNamesAndDateRangeAsync(IEnumerable<string> funds, DateTime start, DateTime end) => throw new NotImplementedException();
