@@ -95,6 +95,16 @@ public sealed class HomeDateRangeHandoffTests
         Assert.Equal("LastYear", session.SelectedDatePreset);
         Assert.Contains(("B", expectedStart, expectedEnd), dashboard.Summaries);
         Assert.Contains(("B", expectedStart, expectedEnd), dashboard.Visualizations);
+
+        await renderer.Dispatcher.InvokeAsync(() => InvokeAsync(home, "OnVisualizationPresetChanged", DateRangeHelper.DateRangePreset.ThisMonth));
+        var monthStart = new DateTime(DateTime.Now.Year, DateTime.Now.Month, 1);
+        var monthEnd = monthStart.AddMonths(1).AddDays(-1);
+        Assert.Equal(monthStart, session.SelectedStartDate);
+        Assert.Equal(monthEnd, session.SelectedEndDate);
+        Assert.Equal("ThisMonth", session.SelectedDatePreset);
+        Assert.Equal(DateRangeHelper.DateRangePreset.ThisMonth, DateRangeHelper.DetectPreset(monthStart, monthEnd));
+        Assert.Contains(("B", monthStart, monthEnd), dashboard.Summaries);
+        Assert.Contains(("B", monthStart, monthEnd), dashboard.Visualizations);
     }
 
     private static Task InvokeAsync(Home home, string name, params object[] args) =>

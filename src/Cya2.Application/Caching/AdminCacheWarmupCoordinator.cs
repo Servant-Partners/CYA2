@@ -97,8 +97,8 @@ public sealed class AdminCacheWarmupCoordinator : IAdminCacheWarmupCoordinator, 
             var cacheRebuildService = scope.ServiceProvider.GetRequiredService<ICacheRebuildService>();
             await cacheRebuildService.RebuildAsync(warmSummaries);
             _logger.LogInformation(
-                "CACHE CREATION COMPLETED: metadata, bulk financial snapshot, Admin Overview, account balances, and {SummaryCacheStatus} are fully populated",
-                warmSummaries ? "Home financial summary caches" : "no Home financial summary caches");
+                "CACHE CREATION COMPLETED: central derived-cache rebuild completed; summaryWarming={SummaryWarming}. Bulk source rows are not retained in shared fact caches.",
+                warmSummaries);
         }
         catch (Exception ex)
         {

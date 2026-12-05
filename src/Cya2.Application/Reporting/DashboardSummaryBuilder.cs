@@ -43,6 +43,8 @@ internal sealed class DashboardSummaryBuilder(IAccountCalculationService account
 
         return new FinancialSummaryDto
         {
+            StartDate = startDate.Date,
+            EndDate = endDate.Date,
             Period = period,
             TotalDonations = donationTotal,
             PrimaryDonations = donationTotal,
@@ -55,7 +57,7 @@ internal sealed class DashboardSummaryBuilder(IAccountCalculationService account
 
     public HomeSummaryResult BuildSummaryFromCache(UserAccountContextAccount account, DashboardAccountCacheData cachedData, DateTime startDate, DateTime endDate, string period)
     {
-        var summary = new FinancialSummaryDto { Period = period };
+        var summary = new FinancialSummaryDto { StartDate = startDate.Date, EndDate = endDate.Date, Period = period };
 
         var donationTotals = _accountCalculationService.CalculateDonationTotalsFromData(
             account,
@@ -111,6 +113,23 @@ internal sealed class DashboardSummaryBuilder(IAccountCalculationService account
 
         await Task.WhenAll(tasks);
     }
+
+    public static FinancialSummaryDto CopyForRange(FinancialSummaryDto summary, DateTime startDate, DateTime endDate) => new()
+    {
+        StartDate = startDate.Date,
+        EndDate = endDate.Date,
+        Period = $"{startDate:MM/dd/yyyy} - {endDate:MM/dd/yyyy}",
+        StartingBalance = summary.StartingBalance,
+        Balance = summary.Balance,
+        TotalDonations = summary.TotalDonations,
+        PrimaryDonations = summary.PrimaryDonations,
+        SeparateSubfundTotals = new Dictionary<string, decimal>(summary.SeparateSubfundTotals, StringComparer.OrdinalIgnoreCase),
+        TotalExpenses = summary.TotalExpenses,
+        TotalOverhead = summary.TotalOverhead,
+        InternalTransfers = summary.InternalTransfers,
+        AvgMonthlyDonations = summary.AvgMonthlyDonations,
+        AvgMonthlyExpenses = summary.AvgMonthlyExpenses
+    };
 
     public static void SetYearAverages(FinancialDashboardDto dashboard, DateTime now)
     {

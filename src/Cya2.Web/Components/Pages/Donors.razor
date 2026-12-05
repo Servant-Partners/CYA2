@@ -55,6 +55,7 @@
                                 ValueProperty="Value"
                                 @bind-Value="@dateRangeState.SelectedPreset"
                                 Change="@OnPresetChanged"
+                                Disabled="@(isLoading || !isDonorsInitialized)"
                                 Style="width: 180px;">
                     <ValueTemplate>
                         <span style="display:flex;align-items:center;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding-right:1.75rem;width:100%;">
@@ -79,16 +80,19 @@
                     <div class="date-range-field">
                         <RadzenLabel Text="@Localizer["StartDate"]" />
                         <RadzenDatePicker @bind-Value="@dateRangeState.PendingStartDate" DateFormat="MM/dd/yyyy" Style="max-width:130px"
+                                          Disabled="@(isLoading || !isDonorsInitialized)"
                                           Change="@OnDatePickerChanged" />
                     </div>
                     <div class="date-range-field">
                         <RadzenLabel Text="@Localizer["EndDate"]" />
                         <RadzenDatePicker @bind-Value="@dateRangeState.PendingEndDate" DateFormat="MM/dd/yyyy" Style="max-width:130px"
+                                          Disabled="@(isLoading || !isDonorsInitialized)"
                                           Change="@OnDatePickerChanged" />
                     </div>
                     </div>
                     <RadzenButton Text="@Localizer["Apply"]"
                                   Click="@selectDateRange"
+                                  Disabled="@(isLoading || !isDonorsInitialized)"
                                   Size="ButtonSize.Small"
                                   Style="height: 38px;"
                                   ButtonStyle="ButtonStyle.Primary" />
@@ -114,6 +118,7 @@
                                      ValueChanged="@(value => selectedAccount = value)"
                                      Change="@(async args => await accountSelection(args?.ToString() ?? string.Empty))"
                                      Placeholder="@Localizer["ChooseAccount"]"
+                                     Disabled="@(isLoading || !isDonorsInitialized)"
                                      AllowFiltering="@isAdminOrViewer"
                                      TextSelector="@(account => account.DisplayName)"
                                      Class="account-selector-dropdown-inline" />
@@ -124,6 +129,20 @@
 
     </RadzenStack>
 
+    @if (isLoading)
+    {
+        <SectionLoadingBoundary IsLoading="true" LoadingText="@Localizer["Loading"]" MinHeight="260px" />
+    }
+    else if (donorsLoadFailed)
+    {
+        <DataLoadErrorNotice Message="@Localizer["DonorsLoadFailed"]" Retry="RetryDonorsAsync" />
+    }
+    else if (!userAccounts.Any())
+    {
+        <p role="status">@Localizer["NoAccountMessage"]</p>
+    }
+    else
+    {
     <div class="rz-mt-3" style="width:100%;">
         <div class="donor-search-info-shell">
             <div class="donor-search-row" style="margin-bottom:0.75rem; width:100%;">
@@ -213,7 +232,12 @@
                     </div>
                 </div>
 
-                <SectionLoadingBoundary IsLoading="isLoading && !hasDonorResults" LoadingText="@Localizer["Loading"]" MinHeight="260px" UseCardSurface="false">
+                @if (hasDonorResults && donorsInRange.Count == 0)
+                {
+                    <p role="status">@Localizer["NoDonorsInRange"]</p>
+                }
+                else
+                {
                 <div class="donors-grid-scroll">
                 <RadzenDataGrid TItem="DonorSummaryDto" 
                                 Data="@donorsInRange" 
@@ -247,9 +271,10 @@
                     </Columns>
                 </RadzenDataGrid>
                 </div>
-                </SectionLoadingBoundary>
+                }
             </RadzenCard>
     </div>
+    }
 
 </RadzenStack>
 
@@ -336,21 +361,27 @@
     private string selectedSubAccount = "All";
     private List<SubAccountOptionDto> subAccountOptions = new();
     private readonly Dictionary<int, List<Cya2.Core.Entities.SubAccount>> subAccountsByAccountId = new();
-    private string? lastDonorLoadKey;
 
     private string userId = string.Empty;
     private bool isAdminOrViewer = false;
     private bool isInternUser = false;
     private bool isLoading = false;
     private bool hasDonorResults = false;
+    private bool donorsLoadFailed;
+    private bool isDonorsInitialized;
+    private long donorRequestVersion;
+    private long donorSearchRequestVersion = -1;
     private bool isRadzenSuggestionVisible = false;
 
     private string InternAccountDisplayName => userAccounts
         .Select(account => InternAccountUtility.GetAccountSelectorDisplayName(account.Fund, account.InternName))
         .FirstOrDefault() ?? string.Empty;
 
-    protected override async Task OnInitializedAsync()
+    protected override Task OnInitializedAsync() => InitializeDonorsAsync();
+
+    private async Task InitializeDonorsAsync()
     {
+        var requestVersion = BeginDonorLoad();
         try
         {
             var authState = await AuthStateProvider.GetAuthenticationStateAsync();
@@ -372,7 +403,8 @@
                 dateRangeState.StartDate,
                 dateRangeState.EndDate);
 
-            var userContext = await UserAccountContextService.GetContextAsync(userId, isAdminOrViewer);
+            var userContext = await UserAccountContextService.GetContextAsync(userId, isAdminOrViewer)
+                ?? throw new UnauthorizedAccessException("The donor user context could not be resolved.");
             isAdminOrViewer = userContext?.IsAdminOrViewer == true;
             isInternUser = userContext?.IsIntern == true;
             userAccounts = userContext?.Accounts.Select(account => new AccountOptionDto
@@ -413,41 +445,74 @@
 
                 if (currentAccount != null)
                 {
-                    await LoadSubAccountOptionsAsync(currentAccount.AccountId);
-                    await BuildDonorsInRange(currentAccount);
+                    await LoadSubAccountOptionsAsync(currentAccount.AccountId, requestVersion);
+                    await BuildDonorsInRangeAsync(currentAccount, requestVersion);
                 }
             }
+            if (requestVersion == donorRequestVersion)
+                isDonorsInitialized = true;
         }
         catch (Exception ex)
         {
-            Logger.LogError(ex, "Error initializing Donors page");
+            ShowDonorsLoadFailure(ex, requestVersion);
         }
         finally
         {
-            isLoading = false;
+            if (requestVersion == donorRequestVersion)
+                isLoading = false;
         }
+    }
+
+    private Task RetryDonorsAsync() => isDonorsInitialized
+        ? accountSelection(selectedAccount)
+        : InitializeDonorsAsync();
+
+    private long BeginDonorLoad()
+    {
+        var requestVersion = Interlocked.Increment(ref donorRequestVersion);
+        isLoading = true;
+        donorsLoadFailed = false;
+        hasDonorResults = false;
+        donorsInRange = new();
+        donorNames = new();
+        ClearDonorSelection();
+        return requestVersion;
+    }
+
+    private void ShowDonorsLoadFailure(Exception exception, long requestVersion)
+    {
+        Logger.LogError("Donors load failed. ExceptionType={ExceptionType}", exception.GetType().Name);
+        if (requestVersion != donorRequestVersion) return;
+        donorsLoadFailed = true;
+        hasDonorResults = false;
+        donorsInRange = new();
+        donorNames = new();
+        ClearDonorSelection();
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (firstRender)
+        if (!isLoading && !donorsLoadFailed && userAccounts.Any() && donorSearchRequestVersion != donorRequestVersion)
         {
+            var requestVersion = donorRequestVersion;
             try
             {
                 await JS.InvokeVoidAsync("import", "/js/autocomplete-tab.js");
                 await JS.InvokeVoidAsync("enableAutocompleteTabBehavior", "donorAutoCompleteContainer");
+                donorSearchRequestVersion = requestVersion;
             }
-            catch (Exception)
+            catch (Exception ex)
             {
-                await JS.InvokeVoidAsync("console.error", "Unable to initialize donor search.");
+                Logger.LogWarning("Unable to initialize donor search. ExceptionType={ExceptionType}", ex.GetType().Name);
             }
         }
     }
 
-    private async Task LoadSubAccountOptionsAsync(int accountId)
+    private async Task LoadSubAccountOptionsAsync(int accountId, long requestVersion)
     {
         var subAccounts = await GetSubAccountsForAccountAsync(accountId);
-        ConfigureSubAccountOptions(subAccounts);
+        if (requestVersion == donorRequestVersion)
+            ConfigureSubAccountOptions(subAccounts);
     }
 
     private void ConfigureSubAccountOptions(List<Cya2.Core.Entities.SubAccount> subAccounts)
@@ -525,25 +590,15 @@
         }
     }
 
-    private async Task BuildDonorsInRange(AccountOptionDto? account)
+    private async Task BuildDonorsInRangeAsync(AccountOptionDto? account, long requestVersion)
     {
+        if (requestVersion != donorRequestVersion) return;
         if (account is not { } currentAccount)
         {
             donorsInRange = new List<DonorSummaryDto>();
             return;
         }
 
-        var rangeKey = dateRangeState.SelectedPreset == Cya2.Application.DTOs.DateRangePreset.AllDates
-            ? "all"
-            : $"{dateRangeState.StartDate:yyyyMMdd}|{dateRangeState.EndDate:yyyyMMdd}";
-        var requestKey = $"{userId}|{currentAccount.AccountId}|{selectedSubAccount}|{dateRangeState.SelectedPreset}|{rangeKey}";
-        if (string.Equals(lastDonorLoadKey, requestKey, StringComparison.OrdinalIgnoreCase))
-        {
-            Logger.LogInformation("[Donors] Skipping duplicate in-memory load for request={RequestKey}", requestKey);
-            return;
-        }
-
-        donorsInRange = new List<DonorSummaryDto>();
         try
         {
             Logger.LogInformation("[Donors] BuildDonorsInRange start user={UserId} accountId={AccountId} preset={Preset} range={Start:yyyy-MM-dd}..{End:yyyy-MM-dd} showSubAccountDropdown={ShowSubAccountDropdown}",
@@ -557,11 +612,14 @@
             var range = dateRangeState.SelectedPreset == Cya2.Application.DTOs.DateRangePreset.AllDates
                 ? null
                 : new Cya2.Core.ValueObjects.DateRange(dateRangeState.StartDate, dateRangeState.EndDate);
-            donorsInRange = await DonorService.GetDonorSummariesForSelectionAsync(
+            var result = await DonorService.GetDonorSummariesForSelectionAsync(
                 currentAccount,
                 selectedSubAccount,
                 range,
                 userId);
+
+            if (requestVersion != donorRequestVersion) return;
+            donorsInRange = result;
 
             PrepareDonorRows(donorsInRange);
             foreach (var group in donorsInRange.GroupBy(d => d.Name, StringComparer.OrdinalIgnoreCase))
@@ -583,11 +641,10 @@
                 UserSelectionService.SetSelectedAccount(userId, currentAccount.SelectionKey);
 
             Logger.LogInformation("Loaded {Count} donors for accountId={AccountId}", donorsInRange.Count, currentAccount.AccountId);
-            lastDonorLoadKey = requestKey;
         }
         catch (Exception ex)
         {
-            Logger.LogError(ex, "Error building donors in range");
+            ShowDonorsLoadFailure(ex, requestVersion);
         }
     }
 
@@ -740,13 +797,13 @@
         await OnDonorSelected();
     }
 
-    private void OnPresetChanged(object? args)
+    private async Task OnPresetChanged(object? args)
     {
         if (args is Cya2.Application.DTOs.DateRangePreset preset)
         {
             DateRangeStateService.ApplyPreset(dateRangeState, preset);
             if (preset != Cya2.Application.DTOs.DateRangePreset.Custom)
-                _ = selectDateRange();
+                await selectDateRange();
             else
                 StateHasChanged();
         }
@@ -780,7 +837,7 @@
 
     private async Task selectDateRange()
     {
-        isLoading = true;
+        var requestVersion = BeginDonorLoad();
         try
         {
             DateRangeStateService.ApplyPendingDates(dateRangeState);
@@ -790,11 +847,16 @@
                 DateRangeSelectionService.SetDateRange(userId, dateRangeState.StartDate, dateRangeState.EndDate, dateRangeState.SelectedPreset.ToString());
             }
             if (currentAccount != null)
-                await BuildDonorsInRange(currentAccount);
+                await BuildDonorsInRangeAsync(currentAccount, requestVersion);
+        }
+        catch (Exception ex)
+        {
+            ShowDonorsLoadFailure(ex, requestVersion);
         }
         finally
         {
-            isLoading = false;
+            if (requestVersion == donorRequestVersion)
+                isLoading = false;
         }
         await InvokeAsync(StateHasChanged);
     }
@@ -838,12 +900,13 @@
     {
         if (string.IsNullOrEmpty(accountName)) return;
 
-        isLoading = true;
+        var requestVersion = BeginDonorLoad();
         try
         {
             currentAccount = userAccounts.FirstOrDefault(a => a.SelectionKey == accountName);
             if (currentAccount != null)
             {
+                selectedAccount = accountName;
                 var account = new UserAccountContextAccount
                 {
                     AccountId = currentAccount.AccountId,
@@ -854,17 +917,24 @@
                     InternName = currentAccount.InternName
                 };
                 await AccountSelectionCoordinator.SelectAsync(account, userId, isAdminOrViewer, persistSelection: true, donorSummaryRange: GetDonorSummaryWarmupRange());
+                if (requestVersion != donorRequestVersion) return;
                 selectedAccount = accountName;
-                lastDonorLoadKey = null;
-                await LoadSubAccountOptionsAsync(currentAccount.AccountId);
-                await BuildDonorsInRange(currentAccount);
+                await LoadSubAccountOptionsAsync(currentAccount.AccountId, requestVersion);
+                if (requestVersion != donorRequestVersion) return;
+                await BuildDonorsInRangeAsync(currentAccount, requestVersion);
             }
 
-            ClearDonorSelection();
+            if (requestVersion == donorRequestVersion)
+                ClearDonorSelection();
+        }
+        catch (Exception ex)
+        {
+            ShowDonorsLoadFailure(ex, requestVersion);
         }
         finally
         {
-            isLoading = false;
+            if (requestVersion == donorRequestVersion)
+                isLoading = false;
         }
         await InvokeAsync(StateHasChanged);
     }

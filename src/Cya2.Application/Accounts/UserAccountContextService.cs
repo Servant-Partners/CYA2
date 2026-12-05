@@ -104,7 +104,7 @@ public class UserAccountContextService : IUserAccountContextService
         catch (Exception ex)
         {
             _logger.LogError("Failed to build user account context. ExceptionType={ExceptionType}", ex.GetType().Name);
-            return null;
+            throw;
         }
     }
 

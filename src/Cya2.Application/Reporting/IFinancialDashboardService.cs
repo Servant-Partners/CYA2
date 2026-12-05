@@ -8,6 +8,8 @@ namespace Cya2.Application.Interfaces;
 /// <summary>
 /// Service for financial dashboard calculations and summaries
 /// Replaces direct business logic in Home.razor component
+/// Data-load failures propagate to the caller; inaccessible accounts throw UnauthorizedAccessException.
+/// Empty data and zero totals represent successful reads, not failed calculations.
 /// </summary>
 public interface IFinancialDashboardService
 {
@@ -26,6 +28,8 @@ public interface IFinancialDashboardService
 
     /// <summary>
     /// Get one financial summary for a caller-selected date range.
+    /// Reuse an exact current-generation Home period first, then existing shared/user facts and balances.
+    /// Load financial data only for missing coverage; authorization remains required on cache hits.
     /// </summary>
     Task<FinancialSummaryDto> GetCustomSummaryAsync(string accountFund, DateTime startDate, DateTime endDate, string userId);
 

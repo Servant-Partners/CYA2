@@ -73,6 +73,9 @@ public sealed class CacheRebuildInternIsolationTests
         Assert.Equal(new[] { "Jane Doe", "John Doe" }, donations.InternNames.Order(StringComparer.Ordinal));
         Assert.Equal(DateTime.MinValue, accounting.StartDate);
         Assert.True(donations.InternStart <= DateTime.UtcNow.Date.AddMonths(-12));
+        var monthEnd = DateRange.EndOfDay(new DateTime(DateTime.Now.Year, DateTime.Now.Month, DateTime.DaysInMonth(DateTime.Now.Year, DateTime.Now.Month)));
+        Assert.Equal(monthEnd, donations.NormalEnd);
+        Assert.Equal(monthEnd, accounting.EndDate);
         Assert.Equal(Cya2.Core.ValueObjects.DateRange.EndOfDay(new DateTime(DateTime.Now.Year, 12, 31)), donations.InternEnd);
         Assert.Equal(3, preload.Data!.Accounts.Count);
         if (warmSummaries)
@@ -120,11 +123,12 @@ public sealed class CacheRebuildInternIsolationTests
     private sealed class DonationReader : IDonationReadRepository
     {
         public int[] NormalAccountIds { get; private set; } = [];
+        public DateTime NormalEnd { get; private set; }
         public string[] InternNames { get; private set; } = [];
         public DateTime InternStart { get; private set; }
         public DateTime InternEnd { get; private set; }
         public Task<IReadOnlyDictionary<int, List<DonationRecord>>> GetDonationsForAccountsAsync(IReadOnlyList<(int AccountId, string Fund, IReadOnlyList<string> MergedSubFunds)> accounts, DateTime startDate, DateTime endDate)
-        { NormalAccountIds = accounts.Select(a => a.AccountId).ToArray(); return Task.FromResult<IReadOnlyDictionary<int, List<DonationRecord>>>(new Dictionary<int, List<DonationRecord>>()); }
+        { NormalAccountIds = accounts.Select(a => a.AccountId).ToArray(); NormalEnd = endDate; return Task.FromResult<IReadOnlyDictionary<int, List<DonationRecord>>>(new Dictionary<int, List<DonationRecord>>()); }
         public Task<IReadOnlyDictionary<string, List<DonationRecord>>> GetInternDonationsByNamesAndDateRangeAsync(IReadOnlyList<string> names, DateTime startDate, DateTime endDate)
         {
             InternNames = names.ToArray(); InternStart = startDate; InternEnd = endDate;
@@ -152,11 +156,13 @@ public sealed class CacheRebuildInternIsolationTests
     {
         public int[] AccountIds { get; private set; } = [];
         public DateTime StartDate { get; private set; }
+        public DateTime EndDate { get; private set; }
         public List<AccountingRecord> Rows { get; init; } = [];
         public Task<IReadOnlyDictionary<int, List<AccountingRecord>>> GetAccountingDataForAccountsAsync(IReadOnlyList<(int AccountId, string? AccountingClass, string AccountNumber)> accounts, DateTime start, DateTime end)
         {
             AccountIds = accounts.Select(a => a.AccountId).ToArray();
             StartDate = start;
+            EndDate = end;
             return Task.FromResult<IReadOnlyDictionary<int, List<AccountingRecord>>>(accounts.ToDictionary(account => account.AccountId,
                 account => Rows.Where(row => row.Date >= start && row.Date <= end &&
                     (row.AccountNumber == account.AccountNumber || row.AccountingClass == account.AccountingClass)).ToList()));

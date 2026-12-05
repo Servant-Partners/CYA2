@@ -1133,4 +1133,25 @@
   <data name="TotalNumberOfDonations" xml:space="preserve"><value>Número total de donaciones:</value></data>
   <data name="DonationOldDateConsent" xml:space="preserve"><value>Entiendo que esta fecha tiene más de 380 días y se reemplazarán todas las donaciones en esa fecha o después.</value></data>
   <data name="PreparingUploadPreview" xml:space="preserve"><value>Subiendo archivo.</value></data>
+  <data name="Retry" xml:space="preserve">
+    <value>Reintentar</value>
+  </data>
+  <data name="DashboardLoadFailed" xml:space="preserve">
+    <value>No se pudieron cargar los datos de la cuenta. No se muestran resultados financieros. Intente de nuevo.</value>
+  </data>
+  <data name="SummaryLoadFailed" xml:space="preserve">
+    <value>No se pudo cargar el resumen de la cuenta y las fechas seleccionadas. Intente de nuevo.</value>
+  </data>
+  <data name="DonorsLoadFailed" xml:space="preserve">
+    <value>No se pudieron cargar los datos de los donantes. Esto no significa que no haya donantes. Intente de nuevo.</value>
+  </data>
+  <data name="VisualizationLoadFailed" xml:space="preserve">
+    <value>No se pudo cargar el gráfico de la cuenta y las fechas seleccionadas. Intente de nuevo.</value>
+  </data>
+  <data name="MissingGiftsLoadFailed" xml:space="preserve">
+    <value>No se pudieron completar las comprobaciones de donaciones faltantes. Intente de nuevo.</value>
+  </data>
+  <data name="NoVisualizationData" xml:space="preserve">
+    <value>No se encontraron datos para el gráfico en las fechas seleccionadas.</value>
+  </data>
 </root>

@@ -51,7 +51,7 @@ public sealed class CacheRebuildService : ICacheRebuildService
 
         var now = DateTime.Now;
         var homeStart = new DateTime(now.Year - 1, 1, 1);
-        var homeEnd = now.Date;
+        var homeEnd = new DateTime(now.Year, now.Month, DateTime.DaysInMonth(now.Year, now.Month));
         var overviewStart = DateTime.UtcNow.Date.AddMonths(-12);
         var rebuildStart = homeStart < overviewStart ? homeStart : overviewStart;
         var rebuildEnd = homeEnd > DateTime.UtcNow.Date ? homeEnd : DateTime.UtcNow.Date;

@@ -39,7 +39,7 @@ function enableAutocompleteTabBehavior(containerId) {
 
         // Attach once (avoid duplicate attachments)
         if (!container.__autocomplete_tab_attached) {
-            document.addEventListener('keydown', handleKey, true);
+            container.addEventListener('keydown', handleKey, true);
             container.__autocomplete_tab_attached = true;
         }
     }

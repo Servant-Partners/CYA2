@@ -1,0 +1,11 @@
+@inject IStringLocalizer<Resource> Localizer
+
+<div class="alert alert-danger" role="alert">
+    <p>@Message</p>
+    <button type="button" class="btn btn-primary" @onclick="Retry">@Localizer["Retry"]</button>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string Message { get; set; } = string.Empty;
+    [Parameter, EditorRequired] public EventCallback Retry { get; set; }
+}
