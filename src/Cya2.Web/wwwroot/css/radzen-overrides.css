@@ -16,8 +16,26 @@
  * ============================================================
  */
 
+/* Keep prerendered text stable if the theme font arrives after the first paint. */
+@font-face {
+    font-family: "Cya Source Sans Pro";
+    src: url("/_content/Radzen.Blazor/fonts/SourceSans3VF-Upright.ttf.woff2") format("woff2");
+    font-style: normal;
+    font-weight: 200 900;
+    font-display: optional;
+}
+
+@font-face {
+    font-family: "Cya Source Sans Pro";
+    src: url("/_content/Radzen.Blazor/fonts/SourceSans3VF-Italic.ttf.woff2") format("woff2");
+    font-style: italic;
+    font-weight: 200 900;
+    font-display: optional;
+}
+
 /* Radzen theme tokens used throughout the application. */
 :root {
+    --rz-text-font-family: "Cya Source Sans Pro", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol";
     --rz-primary: rgb(96 188 181);
     --rz-primary-light: rgba(96 188 181, 0.2);
     --rz-primary-lighter: rgba(96 188 181, 0.1);
@@ -146,6 +164,116 @@
 .rz-dropdown-items-wrapper {
     max-height: 500px !important;
     overflow-y: auto !important;
+}
+
+/* Preserve the Admin custom-dropdown baseline while Radzen owns interaction. */
+.custom-dropdown {
+    position: relative;
+    display: inline-block;
+    min-width: 220px;
+    font-family: "Source Sans Pro", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol";
+}
+
+.custom-dropdown .custom-dropdown-toggle.rz-dropdown {
+    display: inline-flex;
+    flex-direction: column;
+    width: 100%;
+    height: 38px;
+    min-height: 38px;
+    padding: 0 6px;
+    border: 1px solid #ced4da;
+    border-radius: 4px;
+    background: white;
+    box-shadow: none;
+    font: inherit;
+    color: var(--rz-text-color);
+    cursor: pointer;
+}
+
+.custom-dropdown .custom-dropdown-toggle.rz-state-disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+}
+
+.custom-dropdown .custom-dropdown-toggle .rz-dropdown-label,
+.rz-dropdown-panel[id^="popup-custom-dropdown-"] .rz-dropdown-item {
+    font-family: inherit;
+    font-size: 16px;
+    font-weight: 400;
+    letter-spacing: -0.32px;
+    line-height: 20px;
+    color: #212529;
+}
+
+.custom-dropdown .custom-dropdown-toggle .rz-dropdown-label {
+    height: 100%;
+    line-height: 36px;
+    overflow: hidden;
+    padding-inline: var(--rz-dropdown-label-padding-inline);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.rz-dropdown-panel[id^="popup-custom-dropdown-"] {
+    min-width: min(320px, 100vw) !important;
+    margin-top: 4px;
+    border: 1px solid #dee2e6 !important;
+    border-radius: 4px;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.08) !important;
+    transition: none;
+    animation: none;
+    font-family: "Source Sans Pro", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol";
+}
+
+.rz-dropdown-panel[id^="popup-custom-dropdown-"] .rz-dropdown-items-wrapper {
+    max-height: 240px !important;
+    overscroll-behavior: contain;
+}
+
+.rz-dropdown-panel[id^="popup-custom-dropdown-"] .rz-dropdown-items {
+    margin: 0;
+    padding: 2px 0;
+}
+
+.rz-dropdown-panel[id^="popup-custom-dropdown-"] .rz-dropdown-item {
+    padding: 4px 6px !important;
+    cursor: pointer;
+}
+
+.rz-dropdown-panel[id^="popup-custom-dropdown-"] .rz-dropdown-item:hover,
+.rz-dropdown-panel[id^="popup-custom-dropdown-"] .rz-dropdown-item.rz-state-focused {
+    background: #dce6f0;
+}
+
+.rz-dropdown-panel[id^="popup-custom-dropdown-"] .rz-dropdown-item.rz-state-highlight {
+    background: #0a3b6b;
+    color: white;
+    font-weight: 600;
+}
+
+.rz-dropdown-panel[id^="popup-custom-dropdown-"] .rz-dropdown-filter-container {
+    padding: 0;
+    border: 0;
+}
+
+.rz-dropdown-panel[id^="popup-custom-dropdown-"] .rz-dropdown-filter {
+    width: 100%;
+    padding: 8px 10px;
+    border: 0;
+    border-bottom: 1px solid #dee2e6;
+    border-radius: 0;
+    background: white;
+    font: inherit;
+}
+
+.rz-dropdown-panel[id^="popup-custom-dropdown-"] .rz-dropdown-filter-icon {
+    display: none;
+}
+
+.custom-dropdown .custom-dropdown-toggle:focus-visible,
+.rz-dropdown-panel[id^="popup-custom-dropdown-"] .rz-dropdown-filter:focus-visible {
+    outline: 2px solid #0a3b6b;
+    outline-offset: -2px;
 }
 
 .sub-account-dropdown.rz-dropdown {

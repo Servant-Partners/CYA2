@@ -9,6 +9,7 @@ Open the root `Cya2.sln` in Visual Studio. It includes all application and test 
 ## Documentation
 
 - [Production review and consolidated backlog](docs/PRODUCTION_REVIEW.md) — current findings and now/pre-live/ongoing work.
+- [Accessibility work list](docs/ACCESSIBILITY_TODO.md) — detailed workflow findings and browser acceptance for A14/B07/C05.
 - [Local setup](docs/LOCAL_SETUP.md) and [Azure setup](docs/AZURE_SETUP.md).
 - [Database schema and fixtures](database/README.md) and [MySQL integration tests](docs/DATABASE_TESTS.md).
 - [Dependency security](docs/DEPENDENCY_SECURITY.md) and [health endpoints](docs/HEALTH_ENDPOINTS.md).

@@ -148,28 +148,17 @@
             <div class="donor-search-row" style="margin-bottom:0.75rem; width:100%;">
                 <div id="donorAutoCompleteContainer" style="flex:1; min-width:280px;">
                     <RadzenAutoComplete TValue="string"
-                                        Data="@donorNames"
+                                        Data="@GetSearchSuggestions()"
                                         @bind-Value="searchText"
                                         Placeholder="@Localizer["SearchDonors"]"
+                                        InputAttributes="@(new Dictionary<string, object> { ["aria-label"] = Localizer["SearchDonors"].Value })"
+                                        FilterOperator="StringFilterOperator.Contains"
+                                        FilterCaseSensitivity="FilterCaseSensitivity.CaseInsensitive"
+                                        FilterDelay="0"
                                         Change="@OnAutocompleteChanged"
                                         Style="width:100%;"
                                         @oninput="OnSearchInput"
                                         @onkeydown="OnSearchKeyDown" />
-
-                    @{
-                        var suggestions = GetSearchSuggestions();
-                    }
-                    @if (suggestions.Any() && !isRadzenSuggestionVisible)
-                    {
-                        <div class="donor-search-suggestions" role="listbox" aria-label="Donor suggestions">
-                            @foreach (var suggestion in suggestions)
-                            {
-                                <button type="button" class="donor-search-suggestion-item" @onclick="async () => await SelectSearchSuggestionAsync(suggestion)">
-                                    @suggestion
-                                </button>
-                            }
-                        </div>
-                    }
                 </div>
                 <RadzenButton Text="@Localizer["Clear"]" Click="@(()=> ClearDonorSelection())" ButtonStyle="ButtonStyle.Light" Style="margin-left:0.5rem;" />
             </div>
@@ -284,32 +273,6 @@
         max-width: 320px;
     }
 
-    .donor-search-suggestions {
-        margin-top: 0.25rem;
-        border: 1px solid #d9dee5;
-        border-radius: 6px;
-        background: #fff;
-        max-height: 220px;
-        overflow-y: auto;
-        z-index: 20;
-        position: relative;
-    }
-
-    .donor-search-suggestion-item {
-        display: block;
-        width: 100%;
-        text-align: left;
-        border: 0;
-        background: transparent;
-        padding: 0.35rem 0.5rem;
-        font-size: 0.95rem;
-        cursor: pointer;
-    }
-
-    .donor-search-suggestion-item:hover {
-        background: #dce6f0;
-    }
-
     @@media (max-width: 992px) {
         .donors-data-grid .rz-datatable-scrollable-body {
             max-height: 65vh;
@@ -370,8 +333,6 @@
     private bool donorsLoadFailed;
     private bool isDonorsInitialized;
     private long donorRequestVersion;
-    private long donorSearchRequestVersion = -1;
-    private bool isRadzenSuggestionVisible = false;
 
     private string InternAccountDisplayName => userAccounts
         .Select(account => InternAccountUtility.GetAccountSelectorDisplayName(account.Fund, account.InternName))
@@ -488,24 +449,6 @@
         donorsInRange = new();
         donorNames = new();
         ClearDonorSelection();
-    }
-
-    protected override async Task OnAfterRenderAsync(bool firstRender)
-    {
-        if (!isLoading && !donorsLoadFailed && userAccounts.Any() && donorSearchRequestVersion != donorRequestVersion)
-        {
-            var requestVersion = donorRequestVersion;
-            try
-            {
-                await JS.InvokeVoidAsync("import", "/js/autocomplete-tab.js");
-                await JS.InvokeVoidAsync("enableAutocompleteTabBehavior", "donorAutoCompleteContainer");
-                donorSearchRequestVersion = requestVersion;
-            }
-            catch (Exception ex)
-            {
-                Logger.LogWarning("Unable to initialize donor search. ExceptionType={ExceptionType}", ex.GetType().Name);
-            }
-        }
     }
 
     private async Task LoadSubAccountOptionsAsync(int accountId, long requestVersion)
@@ -704,10 +647,9 @@
         await OnDonorSelected();
     }
 
-    private async Task OnSearchInput(ChangeEventArgs args)
+    private void OnSearchInput(ChangeEventArgs args)
     {
         searchText = args?.Value?.ToString() ?? string.Empty;
-        await UpdateAutocompletePopupVisibilityAsync();
     }
 
     private List<string> GetSearchSuggestions()
@@ -726,29 +668,9 @@
             .ToList();
     }
 
-    private async Task SelectSearchSuggestionAsync(string donorName)
-    {
-        selectedDonor = donorName;
-        searchText = string.Empty;
-        isRadzenSuggestionVisible = false;
-        await OnDonorSelected();
-    }
-
-    private async Task UpdateAutocompletePopupVisibilityAsync()
-    {
-        try
-        {
-            isRadzenSuggestionVisible = await JS.InvokeAsync<bool>("isAutocompletePopupVisible", "donorAutoCompleteContainer");
-        }
-        catch
-        {
-            isRadzenSuggestionVisible = false;
-        }
-    }
-
     private async Task OnSearchKeyDown(KeyboardEventArgs e)
     {
-        if (e.Key == "Enter" || e.Key == "Tab")
+        if (e.Key == "Enter")
         {
             var text = searchText?.Trim() ?? string.Empty;
             if (!string.IsNullOrEmpty(text))

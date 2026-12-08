@@ -17,6 +17,10 @@ The stylesheet order is defined in `Components/Layout/MainLayout.razor`:
 
 The Radzen override file must remain after both Radzen stylesheets and Bootstrap. Otherwise, Radzen or Bootstrap declarations can win in the cascade.
 
+`MainLayout.razor` also preloads the theme's normal variable text font, `SourceSans3VF-Upright.ttf.woff2`. `radzen-overrides.css` registers the existing normal and italic Source Sans files as `Cya Source Sans Pro`, preserving their 200-900 weight range, and selects that family through `--rz-text-font-family`. The app-owned family isolates its `font-display: optional` policy from Radzen's original `swap` declarations. An early/cached font can therefore be used from first paint; if it arrives too late, the browser keeps the existing system fallback for that navigation rather than resizing prerendered headings, date-range text, labels, and amounts. This deliberately favors stable visible text over a late font substitution without hiding content or changing component font sizes. The underlying font designs are unchanged.
+
+`MainLayout.razor` preloads Radzen's local `MaterialSymbolsOutlined.woff2`. After the stylesheets, the parser-blocking `/js/icon-font.js` adds Radzen's own `rz-icons-loading` class before page controls are parsed, then removes it when the font loads. Radzen's theme hides icon glyphs while preserving their dimensions, preventing ligature names such as `calendar_today` and `arrow_drop_down` from spilling out during prerendering. Text labels and disabled control styling remain visible. A font-loading failure is reported in the browser console and leaves icons hidden instead of exposing fallback words. No custom date-picker sizing or icon CSS overrides are required.
+
 ```razor
 <link rel="stylesheet" href="/_content/Radzen.Blazor/css/default-base.css" />
 <link rel="stylesheet" href="/_content/Radzen.Blazor/css/default.css" />
@@ -155,6 +159,16 @@ The application overrides selected and hover states with:
 ```
 
 Account-selector layout rules and long-label wrapping remain in `app.css` because they are application-specific. Generic Radzen option spacing or component behavior belongs in `radzen-overrides.css` unless it is intentionally limited to the account selector.
+
+#### Admin dropdown compatibility adapter (Radzen 12.2.1)
+
+`CustomDropdown.razor` retains the Admin selectors' delegate-based API but delegates popup, keyboard and option semantics to Radzen. Its small `AdminDropDown<TValue>` subclass preserves same-item selection callbacks (notably Add New resetting an editor) and prefixes Radzen's own `UniqueID` with `custom-dropdown-`. Do not replace that with an unrelated HTML ID: native focus targets and popup IDs must remain aligned.
+
+Rules scoped to `.custom-dropdown` and `.rz-dropdown-panel[id^="popup-custom-dropdown-"]` in `radzen-overrides.css` preserve the Admin control dimensions and popup presentation: 38-pixel controls, 220-pixel minimum control width, 320-pixel minimum popup width (bounded by the viewport), 240-pixel scrolling lists, original option typography, padding and colors. The Admin trigger uses Radzen's native absolute positioning and full-size caret, matching other application dropdowns; its selected label is vertically centered within the fixed-height control. Popup animation and position transitions are disabled to retain the previous immediate presentation. Trigger/filter keyboard focus remains visible. Existing Admin responsive selectors are retained.
+
+`radzen-dropdown-fix.js` deliberately ignores these popup IDs; native Radzen handles placement, page scrolling and ancestor-scroll dismissal. Other dropdowns retain their existing handling. List overscroll is contained so reaching the end of a long options list does not scroll the surrounding page. The old `custom-dropdown.js` click-outside implementation and its layout script reference have been removed.
+
+See AX01 in [the accessibility work list](../../../docs/ACCESSIBILITY_TODO.md) for regression evidence and outstanding live mouse-wheel, keyboard, screen-reader and responsive acceptance. Synthetic headless measurements are not proof that the historical physical-wheel issue is resolved.
 
 ### Alerts and progress bars
 

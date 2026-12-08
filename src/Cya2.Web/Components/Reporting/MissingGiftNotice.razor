@@ -1,15 +1,15 @@
 @using Cya2.Application.DTOs
 @inject IStringLocalizer<Resource> Localizer
 
-@if (Donors.Count > 0)
+@if (Donors.Count > 0 || ReserveSpace)
 {
-    <div class="mb-2" style="width:100%;">
+    <div class="mb-2" style="@(Donors.Count > 0 ? "width:100%;" : "width:100%;visibility:hidden;")" aria-hidden="@(Donors.Count == 0 ? "true" : null)">
         <RadzenButton Text="@(Donors.Count == 1 ? Localizer["MissingMonthlyDonation"] : Localizer["MissingMonthlyDonations", Donors.Count])"
                       Icon="warning" ButtonStyle="ButtonStyle.Danger" Size="ButtonSize.Small"
-                      Class="home-missing-gift-button" Style="width:100%;" Click="@(() => IsExpandedChanged.InvokeAsync(!IsExpanded))" />
+                      Class="home-missing-gift-button" Style="width:100%;" Disabled="@(Donors.Count == 0)" Click="@(() => IsExpandedChanged.InvokeAsync(!IsExpanded))" />
     </div>
 
-    @if (IsExpanded)
+    @if (Donors.Count > 0 && IsExpanded)
     {
         <RadzenCard class="mb-2" Style="border: 1px solid var(--rz-danger); background: var(--rz-base-background-color);">
             <RadzenStack Orientation="Orientation.Horizontal" JustifyContent="JustifyContent.SpaceBetween" AlignItems="AlignItems.Center" Gap="0.5rem" Class="mb-2">
@@ -31,6 +31,7 @@
 
 @code {
     [Parameter, EditorRequired] public IReadOnlyList<DonorSummaryDto> Donors { get; set; } = [];
+    [Parameter] public bool ReserveSpace { get; set; }
     [Parameter] public bool IsExpanded { get; set; }
     [Parameter] public EventCallback<bool> IsExpandedChanged { get; set; }
 

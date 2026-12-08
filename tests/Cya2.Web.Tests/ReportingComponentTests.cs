@@ -131,6 +131,39 @@ public sealed class ReportingComponentTests
         Assert.Equal(string.Empty, html.Trim());
     }
 
+    [Fact]
+    public async Task MissingGiftNotice_ReservedEmptyRowIsHiddenDisabledAndCannotExpand()
+    {
+        var html = await RenderAsync<MissingGiftNotice>(new()
+        {
+            [nameof(MissingGiftNotice.ReserveSpace)] = true,
+            [nameof(MissingGiftNotice.IsExpanded)] = true
+        });
+
+        Assert.Contains("home-missing-gift-button", html);
+        Assert.Contains("visibility:hidden;", html);
+        Assert.Contains("aria-hidden=\"true\"", html);
+        Assert.Contains("disabled", html);
+        Assert.DoesNotContain("rz-data-grid", html);
+        Assert.DoesNotContain("giving history", html);
+    }
+
+    [Fact]
+    public async Task MissingGiftNotice_ReservedRowShowsAnEnabledWarningWhenDonorsExist()
+    {
+        var html = await RenderAsync<MissingGiftNotice>(new()
+        {
+            [nameof(MissingGiftNotice.ReserveSpace)] = true,
+            [nameof(MissingGiftNotice.Donors)] = new List<DonorSummaryDto> { new() { DonorId = 1, Name = "Example giver" } }
+        });
+
+        Assert.Contains("home-missing-gift-button", html);
+        Assert.DoesNotContain("visibility:hidden;", html);
+        Assert.DoesNotContain("<div class=\"mb-2\" style=\"width:100%;\" aria-hidden=\"true\"", html);
+        Assert.DoesNotContain("disabled", html);
+        Assert.DoesNotContain("Example giver", html);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

@@ -12,6 +12,7 @@ using cya2.Services;
 using cya2.Services.Diagnostics;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Authorization;
+using Microsoft.AspNetCore.Components.Infrastructure;
 using Microsoft.AspNetCore.Components.RenderTree;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -30,6 +31,9 @@ public sealed class HomeDateRangeHandoffTests
     {
         var services = new ServiceCollection();
         services.AddLogging();
+        services.AddSingleton<ComponentStatePersistenceManager>();
+        services.AddSingleton(p => p.GetRequiredService<ComponentStatePersistenceManager>().State);
+        services.AddSingleton<ICacheInvalidationVersion, CacheInvalidationVersion>();
         services.AddLocalization();
         services.AddMemoryCache();
         services.AddRadzenComponents();
@@ -67,7 +71,6 @@ public sealed class HomeDateRangeHandoffTests
             [nameof(Home.EmbedMode)] = embedded,
             [nameof(Home.ShowWelcomeHeader)] = false
         })));
-        await renderer.Dispatcher.InvokeAsync(() => InvokeAsync(home, "InitializeHomeAsync"));
         Assert.Contains(("A", new DateTime(2023, 3, 4), new DateTime(2023, 5, 6)), dashboard.Summaries);
 
         Set(home, "customPendingStartDate", new DateTime(2022, 2, 1));

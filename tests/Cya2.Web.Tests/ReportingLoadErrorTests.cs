@@ -15,6 +15,7 @@ using cya2.Services.Diagnostics;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.AspNetCore.Components.HtmlRendering.Infrastructure;
+using Microsoft.AspNetCore.Components.Infrastructure;
 using Microsoft.AspNetCore.Components.Web;
 using Microsoft.AspNetCore.Components.Web.HtmlRendering;
 using Microsoft.Extensions.DependencyInjection;
@@ -38,7 +39,6 @@ public sealed class ReportingLoadErrorTests
         CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(culture);
         fixture.Dashboard.FailDashboard = true;
         await fixture.RenderAsync<Home>();
-        await fixture.InvokeAsync("InitializeHomeAsync");
         var html = await fixture.HtmlAsync();
         Assert.Contains(fixture.Text("DashboardLoadFailed"), html);
         Assert.Contains("role=\"alert\"", html);
@@ -61,7 +61,6 @@ public sealed class ReportingLoadErrorTests
         await using var fixture = new Fixture();
         fixture.Dashboard.Summary = (_, _, _) => Task.FromResult(new FinancialSummaryDto { TotalDonations = 1234.56m });
         await fixture.RenderAsync<Home>();
-        await fixture.InvokeAsync("InitializeHomeAsync");
         Assert.Contains("$1,234.56", CustomSummary(await fixture.HtmlAsync()));
 
         fixture.Dashboard.Summary = (_, _, _) => Task.FromException<FinancialSummaryDto>(Failure());
@@ -86,7 +85,6 @@ public sealed class ReportingLoadErrorTests
         await using var fixture = new Fixture();
         fixture.Dashboard.Summary = (_, _, _) => Task.FromResult(new FinancialSummaryDto { TotalDonations = 1234.56m });
         await fixture.RenderAsync<Home>();
-        await fixture.InvokeAsync("InitializeHomeAsync");
         fixture.Dashboard.FailDashboard = true;
         await fixture.InvokeAsync("OnAccountSelectionAsync", "B");
         var html = await fixture.HtmlAsync();
@@ -106,7 +104,6 @@ public sealed class ReportingLoadErrorTests
     {
         await using var fixture = new Fixture();
         await fixture.RenderAsync<Home>();
-        await fixture.InvokeAsync("InitializeHomeAsync");
         var pending = new TaskCompletionSource<FinancialSummaryDto>(TaskCreationOptions.RunContinuationsAsynchronously);
         fixture.Dashboard.Summary = (_, start, _) => start.Year == 2024
             ? pending.Task
@@ -130,7 +127,6 @@ public sealed class ReportingLoadErrorTests
     {
         await using var fixture = new Fixture();
         await fixture.RenderAsync<Home>();
-        await fixture.InvokeAsync("InitializeHomeAsync");
         fixture.Donors.FailMissingGifts = true;
         await fixture.InvokeAsync("ComputeMissingGiftAlertsAsync");
         Assert.Contains(fixture.Text("MissingGiftsLoadFailed"), await fixture.HtmlAsync());
@@ -159,7 +155,6 @@ public sealed class ReportingLoadErrorTests
         fixture.Authorization.Deny = denied;
         fixture.Dashboard.NoAccounts = !denied;
         await fixture.RenderAsync<Home>();
-        await fixture.InvokeAsync("InitializeHomeAsync");
         var html = await fixture.HtmlAsync();
         Assert.Contains(fixture.Text(denied ? "NotAuthorized" : "NoAccountFound"), html);
         Assert.DoesNotContain(fixture.Text("DashboardLoadFailed"), html);
@@ -276,6 +271,9 @@ public sealed class ReportingLoadErrorTests
             Donors = (DonorBackend)donorService;
             var services = new ServiceCollection();
             services.AddLogging();
+            services.AddSingleton<ComponentStatePersistenceManager>();
+            services.AddSingleton(p => p.GetRequiredService<ComponentStatePersistenceManager>().State);
+            services.AddSingleton<ICacheInvalidationVersion, CacheInvalidationVersion>();
             services.AddLocalization();
             services.AddMemoryCache();
             services.AddRadzenComponents();
