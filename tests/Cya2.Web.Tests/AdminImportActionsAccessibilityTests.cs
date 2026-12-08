@@ -1,4 +1,6 @@
+using System.Globalization;
 using System.Reflection;
+using System.Text.RegularExpressions;
 using Cya2.Application.Interfaces;
 using cya2.Components.Administration;
 using Microsoft.AspNetCore.Components;
@@ -13,8 +15,25 @@ namespace Cya2.Web.Tests;
 
 public sealed class AdminImportActionsAccessibilityTests
 {
-    [Fact]
-    public async Task DonationAndAccountingInputs_AreKeyboardFocusableAndHaveVisibleAssociatedLabels()
+    [Theory]
+    [InlineData("en-US", "Upload Donation Data", "Upload Accounting Data")]
+    [InlineData("es-US", "Subir Datos de Donaciones", "Subir Datos Contables")]
+    public async Task DonationAndAccountingInputs_AreKeyboardFocusableAndHaveVisibleAssociatedLabels(
+        string culture, string donationLabel, string accountingLabel)
+    {
+        var originalCulture = CultureInfo.CurrentUICulture;
+        try
+        {
+            CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(culture);
+            await AssertUploadControlsAsync(donationLabel, accountingLabel);
+        }
+        finally
+        {
+            CultureInfo.CurrentUICulture = originalCulture;
+        }
+    }
+
+    private static async Task AssertUploadControlsAsync(string donationLabel, string accountingLabel)
     {
         var services = new ServiceCollection();
         services.AddLogging();
@@ -38,8 +57,8 @@ public sealed class AdminImportActionsAccessibilityTests
             })));
         var html = await renderer.Dispatcher.InvokeAsync(root.ToHtmlString);
 
-        AssertFilePicker(html, "donationFileInput", "Upload Donation Data");
-        AssertFilePicker(html, "accountingFileInput", "Upload Accounting Data");
+        AssertFilePicker(html, "donationFileInput", donationLabel);
+        AssertFilePicker(html, "accountingFileInput", accountingLabel);
         Assert.DoesNotContain("style=\"display:none\"", html, StringComparison.OrdinalIgnoreCase);
     }
 
@@ -49,9 +68,10 @@ public sealed class AdminImportActionsAccessibilityTests
         Assert.Contains($"id=\"{id}\"", html);
         Assert.Contains("class=\"admin-upload-input\"", html);
         Assert.Contains("accept=\".xlsx\"", html);
-        Assert.Contains($"for=\"{id}\"", html);
-        Assert.Contains(labelText, html);
-        Assert.Contains("admin-upload-label", html);
+        var label = Regex.Match(html, $"<label\\b[^>]*\\bfor=\"{Regex.Escape(id)}\"[^>]*>.*?</label>", RegexOptions.Singleline);
+        Assert.True(label.Success, $"No label associated with {id} was rendered.");
+        Assert.Contains("admin-upload-label", label.Value);
+        Assert.Contains(labelText, label.Value);
     }
 
     private static T CreateStub<T>() where T : class => DispatchProxy.Create<T, UnusedServiceProxy>();
