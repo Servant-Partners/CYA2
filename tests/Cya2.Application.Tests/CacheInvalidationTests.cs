@@ -14,6 +14,32 @@ namespace Cya2.Application.Tests;
 public sealed class CacheInvalidationTests
 {
     [Fact]
+    public async Task UserAccountContextService_LoadFailurePropagatesAndIsNotCachedAsMissingContext()
+    {
+        var user = new User { Id = 907, AuthLevel = "User" };
+        var account = new Account { AccountId = 47, Fund = "TEST-RECOVERY" };
+        var failure = new InvalidOperationException("Synthetic account-load failure");
+        var access = new FakeUserAccountAccessRepository(account) { LoadException = failure };
+        var service = new UserAccountContextService(new FakeUserRepository(user), access, new FakeAccountRepository(account),
+            new CacheInvalidationVersion(), NullLogger<UserAccountContextService>.Instance);
+        var userId = user.Id.ToString();
+        service.Invalidate(userId);
+        try
+        {
+            Assert.Same(failure, await Assert.ThrowsAsync<InvalidOperationException>(() => service.GetContextAsync(userId)));
+            access.LoadException = null;
+            var recovered = await service.GetContextAsync(userId);
+            Assert.NotNull(recovered);
+            Assert.Equal(account.AccountId, Assert.Single(recovered.Accounts).AccountId);
+            Assert.Equal(2, access.GetUserAccountsCallCount);
+        }
+        finally
+        {
+            service.Invalidate(userId);
+        }
+    }
+
+    [Fact]
     public async Task UserAccountContextService_ReloadsAccountMetadataAfterInvalidation()
     {
         var version = new CacheInvalidationVersion();
@@ -212,10 +238,12 @@ public sealed class CacheInvalidationTests
     private sealed class FakeUserAccountAccessRepository(Account account) : IUserAccountAccessRepository
     {
         public int GetUserAccountsCallCount { get; private set; }
+        public Exception? LoadException { get; set; }
 
         public Task<List<Account>> GetUserAccountsAsync(int userId)
         {
             GetUserAccountsCallCount++;
+            if (LoadException is not null) return Task.FromException<List<Account>>(LoadException);
             return Task.FromResult(new List<Account> { account });
         }
         public Task<List<User>> GetAccountUsersAsync(int accountId) => Task.FromResult(new List<User>());

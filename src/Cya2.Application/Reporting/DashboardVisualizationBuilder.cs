@@ -24,13 +24,13 @@ internal sealed class DashboardVisualizationBuilder(
             var userContext = await _userAccountContextService.GetContextAsync(userId);
             if (userContext == null)
             {
-                return points;
+                throw new UnauthorizedAccessException("The visualization user could not be resolved.");
             }
 
             var selectedAccount = _userAccountContextService.ResolveSelectedAccount(userContext, accountFund);
             if (selectedAccount == null)
             {
-                return points;
+                throw new UnauthorizedAccessException("The visualization account could not be resolved.");
             }
 
             if (!string.IsNullOrWhiteSpace(selectedAccount.InternName))
@@ -113,6 +113,7 @@ internal sealed class DashboardVisualizationBuilder(
         catch (Exception ex)
         {
             _logger.LogError("Error building monthly visualization. ExceptionType={ExceptionType}", ex.GetType().Name);
+            throw;
         }
 
         return points;

@@ -61,6 +61,9 @@ window.radzenDropdownFix = {
     },
     
     registerDropdown: function(panel) {
+        // Admin adapters use Radzen's native popup positioning and scroll handling.
+        if (panel.id.startsWith('popup-custom-dropdown-')) return;
+
         // Find the dropdown trigger element
         const trigger = this.findDropdownTrigger(panel);
         if (trigger) {

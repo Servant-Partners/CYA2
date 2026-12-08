@@ -15,6 +15,8 @@ The Admin upload and progress keys added during the recent localization work now
 
 ## Remaining error-related gaps
 
+Home and Donors load failures now use English/Spanish resource messages with Retry. Failed results are hidden rather than displayed as empty data or zero totals; successful empty donor results are identified separately. Home dashboard, custom summary, chart and missing-gift failures have distinct messages. Reporting-load diagnostics retain exception types, not raw exception messages or personal values. Deployed-browser acceptance remains A14/B07.
+
 The following areas still expose error text that is not consistently represented by localized resource keys. These were intentionally documented rather than changed in this pass.
 
 ### Admin page

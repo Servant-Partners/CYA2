@@ -31,6 +31,8 @@ public class FinancialDashboardDto
 /// </summary>
 public class FinancialSummaryDto
 {
+    public DateTime? StartDate { get; set; }
+    public DateTime? EndDate { get; set; }
     public decimal TotalDonations { get; set; }
     public decimal TotalExpenses { get; set; }
     public decimal TotalOverhead { get; set; }

@@ -1,6 +1,6 @@
 # Secure Data Protection Implementation
 
-> Historical implementation record. [Production review](PRODUCTION_REVIEW.md) is authoritative for current gaps and validation. Service authorization remains implemented, but static-layout active-session polling/resume guarantees were not established and are reopened in A08.
+> This document describes the current implementation and retains historical validation results where noted. [Production review](PRODUCTION_REVIEW.md) is authoritative for outstanding gaps and acceptance, including deployed-browser session and timeout verification in A08. Timeout clears resume state rather than restoring the previous route, account, or date.
 
 This document records the implementation of Secure Deployment TODO items 5 through 8:
 

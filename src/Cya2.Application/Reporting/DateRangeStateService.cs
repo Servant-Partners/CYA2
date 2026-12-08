@@ -75,7 +75,7 @@ public class DateRangeStateService : IDateRangeStateService
                 break;
             case DateRangePreset.ThisMonth:
                 state.PendingStartDate = new DateTime(now.Year, now.Month, 1);
-                state.PendingEndDate = now;
+                state.PendingEndDate = state.PendingStartDate.AddMonths(1).AddDays(-1);
                 break;
             case DateRangePreset.LastMonth:
                 var firstDayOfLastMonth = new DateTime(now.Year, now.Month, 1).AddMonths(-1);
@@ -142,7 +142,7 @@ public class DateRangeStateService : IDateRangeStateService
         var lastYearStart = new DateTime(now.Year - 1, 1, 1);
         var lastYearEnd = new DateTime(now.Year - 1, 12, 31);
 
-        if (start.Date == new DateTime(now.Year, now.Month, 1).Date && end.Date >= now.AddDays(-1).Date && end.Date <= now.AddDays(1).Date)
+        if (start.Date == new DateTime(now.Year, now.Month, 1) && end.Date == new DateTime(now.Year, now.Month, DateTime.DaysInMonth(now.Year, now.Month)))
             return DateRangePreset.ThisMonth;
 
         var firstDayOfLastMonth = new DateTime(now.Year, now.Month, 1).AddMonths(-1);

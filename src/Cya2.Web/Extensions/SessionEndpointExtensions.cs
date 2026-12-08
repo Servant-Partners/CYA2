@@ -16,14 +16,16 @@ public static class SessionEndpointExtensions
         endpoints.MapGet("/api/session", (HttpContext context, BrowserSessionStore sessions,
             TimeProvider clock, IAntiforgery antiforgery) =>
         {
-            context.Response.Headers.CacheControl = "no-store";
+            context.Response.Headers.CacheControl = "no-cache, no-store";
+            context.Response.Headers.Pragma = "no-cache";
             return Snapshot(context, sessions.Check(context.User), clock, antiforgery);
         }).RequireAuthorization(cookie).RequireRateLimiting("ApiPolicy");
 
         endpoints.MapPost("/api/session/activity", async (HttpContext context, BrowserSessionStore sessions,
             TimeProvider clock, IAntiforgery antiforgery, ILogger<BrowserSessionStore> logger) =>
         {
-            context.Response.Headers.CacheControl = "no-store";
+            context.Response.Headers.CacheControl = "no-cache, no-store";
+            context.Response.Headers.Pragma = "no-cache";
             try
             {
                 await antiforgery.ValidateRequestAsync(context);

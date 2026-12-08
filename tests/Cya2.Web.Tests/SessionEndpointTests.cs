@@ -62,6 +62,9 @@ public sealed class SessionEndpointTests
         Assert.Equal(60000, (await Status(firstTab)).Remaining);
         using var activity = await SendActivity(firstTab, status.Token);
         Assert.Equal(HttpStatusCode.OK, activity.StatusCode);
+        Assert.True(activity.Headers.CacheControl?.NoStore);
+        Assert.True(activity.Headers.CacheControl?.NoCache);
+        Assert.Contains(activity.Headers.Pragma, directive => directive.Name == "no-cache");
         clock.Advance(TimeSpan.FromMinutes(1));
         using var secondTab = CreateClient(host);
         secondTab.DefaultRequestHeaders.Add("Cookie", cookie);
@@ -137,6 +140,8 @@ public sealed class SessionEndpointTests
         using var response = await client.GetAsync("/api/session");
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.True(response.Headers.CacheControl?.NoStore);
+        Assert.True(response.Headers.CacheControl?.NoCache);
+        Assert.Contains(response.Headers.Pragma, directive => directive.Name == "no-cache");
         using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         return (json.RootElement.GetProperty("idleRemainingMilliseconds").GetDouble(),
             json.RootElement.GetProperty("requestToken").GetString()!);

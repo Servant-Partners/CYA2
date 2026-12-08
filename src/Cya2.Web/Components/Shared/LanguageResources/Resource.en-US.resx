@@ -1133,4 +1133,25 @@
   <data name="TotalNumberOfDonations" xml:space="preserve"><value>Total Number of Donations:</value></data>
   <data name="DonationOldDateConsent" xml:space="preserve"><value>I understand that this date is more than 380 days old and all donations on or after it will be replaced.</value></data>
   <data name="PreparingUploadPreview" xml:space="preserve"><value>Uploading file.</value></data>
+  <data name="Retry" xml:space="preserve">
+    <value>Retry</value>
+  </data>
+  <data name="DashboardLoadFailed" xml:space="preserve">
+    <value>Account data could not be loaded. No financial results are shown. Please retry.</value>
+  </data>
+  <data name="SummaryLoadFailed" xml:space="preserve">
+    <value>The summary for the selected account and dates could not be loaded. Please retry.</value>
+  </data>
+  <data name="DonorsLoadFailed" xml:space="preserve">
+    <value>Donor data could not be loaded. This does not mean there are no donors. Please retry.</value>
+  </data>
+  <data name="VisualizationLoadFailed" xml:space="preserve">
+    <value>The chart for the selected account and dates could not be loaded. Please retry.</value>
+  </data>
+  <data name="MissingGiftsLoadFailed" xml:space="preserve">
+    <value>Missing-gift checks could not be completed. Please retry.</value>
+  </data>
+  <data name="NoVisualizationData" xml:space="preserve">
+    <value>No chart data was found for the selected dates.</value>
+  </data>
 </root>

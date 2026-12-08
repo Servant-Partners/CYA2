@@ -14,7 +14,7 @@
 @inject Cya2.Application.Interfaces.IUserIdResolver UserIdResolver
 @inject cya2.Services.UserSessionHydrationService SessionHydrationService
 @inject NotificationService NotificationService
-@rendermode InteractiveServer
+@rendermode @(new InteractiveServerRenderMode(prerender: false))
 @inject IStringLocalizer<Resource> Localizer
 @inject IJSRuntime JS
 @attribute [Authorize]

@@ -37,18 +37,16 @@ public sealed class AccountFactDataService : IAccountFactDataService
 
     public async Task<DonationCalculationData> GetDonationDataAsync(UserAccountContextAccount account, string userId, DateTime startDate, DateTime endDate, CancellationToken cancellationToken = default)
     {
-        if (!string.IsNullOrWhiteSpace(account.InternName))
-        {
-            // A fund can include more than one intern, so intern facts are loaded by the donation's InternName rather than Fund.
-            var internRows = await _donationRepository.GetInternDonationsByInternNameAndDateRangeAsync(account.InternName ?? string.Empty, startDate.Date, DateRange.EndOfDay(endDate));
-            return new DonationCalculationData { Donations = internRows ?? [], SubAccounts = [] };
-        }
-
         var standard = AccountFactCacheWindow.GetStandardWindow(DateTime.UtcNow);
-        var standardKey = new DonationDataCacheKey(account.AccountId, _versions.Donations, standard.StartDate, standard.EndDate).Normalize();
-        var shared = await _donations.GetOrCreateAsync(standardKey, token => _donationLoader.LoadAsync(account, standard, standardKey, token), cancellationToken);
-        var records = shared.Donations.Select(ToDonationRecord).ToList();
-        var subAccounts = shared.SubAccounts.Select(ToSubAccount).ToList();
+        var records = new List<DonationRecord>();
+        var subAccounts = new List<SubAccount>();
+        if (startDate.Date <= standard.EndDate && endDate.Date >= standard.StartDate)
+        {
+            var standardKey = new DonationDataCacheKey(account.AccountId, _versions.Donations, standard.StartDate, standard.EndDate).Normalize();
+            var shared = await _donations.GetOrCreateAsync(standardKey, token => _donationLoader.LoadAsync(account, standard, standardKey, token), cancellationToken);
+            records.AddRange(shared.Donations.Select(record => ToDonationRecord(record, account.InternName)));
+            subAccounts.AddRange(shared.SubAccounts.Select(ToSubAccount));
+        }
 
         var donationOverflowKey = new UserDonationDataCacheKey(userId, account.AccountId, _versions.Donations);
         _userDonations.TryGet(donationOverflowKey, out var overflowEntry);
@@ -56,13 +54,13 @@ public sealed class AccountFactDataService : IAccountFactDataService
         {
             cancellationToken.ThrowIfCancellationRequested();
             var overflow = await GetUserDonationOverflowAsync(account, userId, missing, cancellationToken);
-            records.AddRange(overflow.Donations.Select(ToDonationRecord));
+            records.AddRange(overflow.Donations.Select(record => ToDonationRecord(record, account.InternName)));
             if (subAccounts.Count == 0) subAccounts.AddRange(overflow.SubAccounts.Select(ToSubAccount));
         }
 
         if (overflowEntry is not null)
         {
-            records.AddRange(overflowEntry.Donations.Select(ToDonationRecord));
+            records.AddRange(overflowEntry.Donations.Select(record => ToDonationRecord(record, account.InternName)));
             if (subAccounts.Count == 0) subAccounts.AddRange(overflowEntry.SubAccounts.Select(ToSubAccount));
         }
 
@@ -74,9 +72,13 @@ public sealed class AccountFactDataService : IAccountFactDataService
         // Intern accounts have donation data only; they do not map to AccountingData.
         if (!string.IsNullOrWhiteSpace(account.InternName)) return [];
         var standard = AccountFactCacheWindow.GetStandardWindow(DateTime.UtcNow);
-        var standardKey = new AccountingDataCacheKey(account.AccountId, account.AccountingClass, account.AccountNumber, _versions.Accounting, standard.StartDate, standard.EndDate).Normalize();
-        var shared = await _accounting.GetOrCreateAsync(standardKey, token => _accountingLoader.LoadAsync(account, standard, standardKey, token), cancellationToken);
-        var records = shared.Transactions.Select(ToAccountingRecord).ToList();
+        var records = new List<AccountingRecord>();
+        if (startDate.Date <= standard.EndDate && endDate.Date >= standard.StartDate)
+        {
+            var standardKey = new AccountingDataCacheKey(account.AccountId, account.AccountingClass, account.AccountNumber, _versions.Accounting, standard.StartDate, standard.EndDate).Normalize();
+            var shared = await _accounting.GetOrCreateAsync(standardKey, token => _accountingLoader.LoadAsync(account, standard, standardKey, token), cancellationToken);
+            records.AddRange(shared.Transactions.Select(ToAccountingRecord));
+        }
         var accountingOverflowKey = new UserAccountingDataCacheKey(userId, account.AccountId, account.AccountingClass, account.AccountNumber, _versions.Accounting);
         _userAccounting.TryGet(accountingOverflowKey, out var overflowEntry);
         foreach (var missing in GetMissingRanges(startDate, endDate, standard, overflowEntry?.Coverage))
@@ -95,10 +97,13 @@ public sealed class AccountFactDataService : IAccountFactDataService
         return await _userDonations.AddCoverageAsync(key, range.StartDate, range.EndDate, async token =>
         {
             var metadataGeneration = _versions.GetGeneration(CacheDataDomains.AccountMetadata);
-            var subs = _accountMetadataCache.TryGet(account.AccountId, metadataGeneration, out var metadata)
+            var isIntern = !string.IsNullOrWhiteSpace(account.InternName);
+            var subs = isIntern ? [] : _accountMetadataCache.TryGet(account.AccountId, metadataGeneration, out var metadata)
                 ? metadata.SubAccounts
                 : await _donationRepository.GetSubAccountsByAccountIdAsync(account.AccountId);
-            var rows = await _donationRepository.GetDonationsForAccountScopeAsync(account.AccountId, account.Fund, range.StartDate, DateRange.EndOfDay(range.EndDate));
+            var rows = isIntern
+                ? await _donationRepository.GetInternDonationsByInternNameAndDateRangeAsync(account.InternName, range.StartDate, DateRange.EndOfDay(range.EndDate))
+                : await _donationRepository.GetDonationsForAccountScopeAsync(account.AccountId, account.Fund, range.StartDate, DateRange.EndOfDay(range.EndDate));
             return new UserDonationDataCacheEntry(key, [new UserFactCoverage(range.StartDate, range.EndDate)], (rows ?? []).Select(ToDonationCacheRecord), (subs ?? []).Select(s => new SubAccountCacheRecord(s.Id, s.AccountId, s.SubFund, s.Kind)), DateTime.UtcNow);
         }, cancellationToken);
     }
@@ -130,7 +135,7 @@ public sealed class AccountFactDataService : IAccountFactDataService
     }
 
     private static DonationCacheRecord ToDonationCacheRecord(DonationRecord d) => new(d.Id, d.DonorId, d.DonorDisplayName ?? string.Empty, d.Date, d.Amount, d.Frequency, d.Fund, d.AccountName, d.SoftCreditName, d.Addressee, d.IsAnonymous, d.IsSoftCredit);
-    private static DonationRecord ToDonationRecord(DonationCacheRecord d) => new() { Id = d.Id, DonorId = d.DonorId, DonorDisplayName = d.DonorDisplayName, Date = d.Date, Amount = d.Amount, Frequency = d.Frequency, Fund = d.Fund, AccountName = d.AccountName, SoftCreditName = d.SoftCreditName, Addressee = d.Addressee, IsAnonymous = d.IsAnonymous, IsSoftCredit = d.IsSoftCredit };
+    private static DonationRecord ToDonationRecord(DonationCacheRecord d, string? internSourceId) => new() { Id = d.Id, DonorId = d.DonorId, DonorDisplayName = d.DonorDisplayName, Date = d.Date, Amount = d.Amount, Frequency = d.Frequency, Fund = d.Fund, AccountName = d.AccountName, SoftCreditName = d.SoftCreditName, Addressee = d.Addressee, IsAnonymous = d.IsAnonymous, IsSoftCredit = d.IsSoftCredit, InternName = internSourceId };
     private static SubAccount ToSubAccount(SubAccountCacheRecord s) => new() { Id = s.Id, AccountId = s.AccountId, SubFund = s.SubFund, Kind = s.Kind };
     private static AccountingCacheRecord ToAccountingCacheRecord(AccountingRecord a) => new(a.Id, a.Date, a.Num, a.Amount, a.Account, a.Type, a.AccountingClass, a.AccountNumber);
     private static AccountingRecord ToAccountingRecord(AccountingCacheRecord a) => new() { Id = a.Id, Date = a.Date, Num = a.Number, Amount = a.Amount, Account = a.Account, Type = a.Type, AccountingClass = a.AccountingClass, AccountNumber = a.AccountNumber, DateCreated = DateTime.MinValue };

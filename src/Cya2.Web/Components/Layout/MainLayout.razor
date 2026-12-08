@@ -5,6 +5,8 @@
     <!-- Viewport meta tag for proper positioning -->
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     
+    <link rel="preload" href="/_content/Radzen.Blazor/fonts/SourceSans3VF-Upright.ttf.woff2" as="font" type="font/woff2" crossorigin="anonymous" />
+    <link rel="preload" href="/_content/Radzen.Blazor/fonts/MaterialSymbolsOutlined.woff2" as="font" type="font/woff2" crossorigin="anonymous" />
     <!-- Radzen & app styles — load order matters -->
     <link rel="stylesheet" href="/_content/Radzen.Blazor/css/default-base.css" />
     <link rel="stylesheet" href="/_content/Radzen.Blazor/css/default.css" />
@@ -18,6 +20,7 @@
     <link rel="stylesheet" href="/css/responsive.css" />
     <link rel="stylesheet" href="/cya2.styles.css" />
     <link rel="icon" type="image/png" href="/favicon.png" />
+    <script src="/js/icon-font.js"></script>
     <script src="/js/blazorCulture.js"></script>
 </HeadContent>
 
@@ -51,13 +54,11 @@
     }
 </style>
 
-<!-- Radzen & Blazor scripts -->
+<!-- Load interop dependencies before Blazor starts interactive components. -->
 <script src="/_content/Radzen.Blazor/Radzen.Blazor.js"></script>
-<script src="/_framework/blazor.server.js"></script>
 <script src="/js/scroll-utils.js?v=1"></script>
 <script src="/js/radzen-dropdown-fix.js"></script>
 <script src="/js/radzen-tooltip-fix.js"></script>
-<script src="/js/custom-dropdown.js"></script>
 <script src="/js/auth-redirect.js"></script>
-<script type="module" src="/js/autocomplete-tab.js"></script>
+<script src="/_framework/blazor.server.js"></script>
 

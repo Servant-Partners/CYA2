@@ -1,12 +1,12 @@
 ﻿@page "/"
 @page "/account-summaries"
 @using Microsoft.AspNetCore.Components.Web
+@using static Microsoft.AspNetCore.Components.Web.RenderMode
 @using Microsoft.AspNetCore.Authorization
 @using Radzen
 @using Radzen.Blazor
 @attribute [Authorize]
-@rendermode @(new InteractiveServerRenderMode(prerender: false))
-@attribute [StreamRendering]
+@rendermode InteractiveServer
 @implements IDisposable
 @using System.Security.Claims
 @using System.Globalization
@@ -31,6 +31,8 @@
 @inject cya2.Services.UserSessionHydrationService SessionHydrationService
 @inject cya2.Services.Diagnostics.PageLoadCorrelationContext PageLoadCorrelation
 @inject TooltipService TooltipService
+@inject PersistentComponentState PersistentState
+@inject ICacheInvalidationVersion CacheInvalidationVersion
 
 <style>
     .overhead-tooltip-indicator {
@@ -380,15 +382,20 @@
         <RadzenStack Orientation="Orientation.Vertical" Gap="0.15rem" AlignItems="AlignItems.Center" Class="home-header-toggle">
             <RadzenButton Text="@(showVisualizations ? Localizer["AccountSummaries"] : Localizer["AccountGraphs"])"
                           Click="OnVisualizationButtonClicked"
+                          Disabled="@ControlsDisabled"
                           ButtonStyle="ButtonStyle.Primary"
                           Size="ButtonSize.Small" />
         </RadzenStack>
     </div>
 }
 
-@if (!dashboardData.UserAccounts.Any() && isLoading)
+@if (isLoading || isAccountDataLoading)
 {
     <SectionLoadingBoundary IsLoading="true" LoadingText="@Localizer["Loading"]" MinHeight="220px" />
+}
+else if (homeLoadFailed)
+{
+    <DataLoadErrorNotice Message="@Localizer["DashboardLoadFailed"]" Retry="RetryHomeAsync" Disabled="@ControlsDisabled" />
 }
 else if (!dashboardData.UserAccounts.Any())
 {
@@ -418,6 +425,7 @@ else
                                      ValueProperty="SelectionKey"
                                      Value="@selectedAccount"
                                      Change="@OnAccountSelectionAsync"
+                                     Disabled="@ControlsDisabled"
                                      Placeholder="@Localizer["ChooseAccount"]"
                                       AllowFiltering="@canSearchAccounts"
                                       TextSelector="@(account => account.DisplayName)"
@@ -425,7 +433,16 @@ else
                     }
                 </div>
 
-                <MissingGiftNotice Donors="@missingGiftDonors" @bind-IsExpanded="showMissingGiftDialog" />
+                <div class="home-missing-gift-slot" aria-busy="@((!EmbedMode && !initialInteractiveWorkStarted) || isMissingGiftsLoading ? "true" : "false")">
+                @if (missingGiftsLoadFailed)
+                {
+                    <DataLoadErrorNotice Message="@Localizer["MissingGiftsLoadFailed"]" Retry="ComputeMissingGiftAlertsAsync" Disabled="@ControlsDisabled" />
+                }
+                else
+                {
+                    <MissingGiftNotice Donors="@missingGiftDonors" ReserveSpace="@(!EmbedMode)" @bind-IsExpanded="showMissingGiftDialog" />
+                }
+                </div>
 
                 <RadzenCard>
                     <RadzenStack Gap="0.75rem">
@@ -433,13 +450,13 @@ else
                         <div class="home-custom-date-controls">
                             <div class="home-custom-date-field">
                                 <RadzenLabel Text="@Localizer["StartDate"]" />
-                                <RadzenDatePicker @bind-Value="customPendingStartDate" DateFormat="MM/dd/yyyy" Style="max-width:130px" />
+                                <RadzenDatePicker @bind-Value="customPendingStartDate" DateFormat="MM/dd/yyyy" Style="max-width:130px" Disabled="@ControlsDisabled" />
                             </div>
                             <div class="home-custom-date-field">
                                 <RadzenLabel Text="@Localizer["EndDate"]" />
-                                <RadzenDatePicker @bind-Value="customPendingEndDate" DateFormat="MM/dd/yyyy" Style="max-width:130px" />
+                                <RadzenDatePicker @bind-Value="customPendingEndDate" DateFormat="MM/dd/yyyy" Style="max-width:130px" Disabled="@ControlsDisabled" />
                             </div>
-                            <RadzenButton Text="@Localizer["Apply"]" ButtonStyle="ButtonStyle.Primary" Click="ApplyCustomDateRangeAsync" />
+                            <RadzenButton Text="@Localizer["Apply"]" ButtonStyle="ButtonStyle.Primary" Click="ApplyCustomDateRangeAsync" Disabled="@ControlsDisabled" />
                         </div>
 
                         <div class="home-custom-summary-divider" role="separator" aria-hidden="true"></div>
@@ -448,6 +465,10 @@ else
                             @if (hasAppliedCustomDateRange && isCustomSummaryLoading)
                             {
                                 <SectionLoadingBoundary IsLoading="true" LoadingText="@Localizer["Loading"]" MinHeight="220px" />
+                            }
+                            else if (customSummaryLoadFailed)
+                            {
+                                <DataLoadErrorNotice Message="@Localizer["SummaryLoadFailed"]" Retry="LoadCustomSummaryAsync" Disabled="@ControlsDisabled" />
                             }
                             else
                             {
@@ -516,20 +537,21 @@ else
                                         ValueProperty="Value"
                                         @bind-Value="visualizationSelectedPreset"
                                         Change="OnVisualizationPresetChanged"
+                                        Disabled="@ControlsDisabled"
                                         Style="width:180px;" />
                     </div>
 
                     <div style="display:flex; align-items:center; gap:0.5rem;">
                         <RadzenLabel Text="@Localizer["StartDate"]" />
-                        <RadzenDatePicker @bind-Value="visualizationPendingStartDate" DateFormat="MM/dd/yyyy" Style="max-width:130px" />
+                        <RadzenDatePicker @bind-Value="visualizationPendingStartDate" DateFormat="MM/dd/yyyy" Style="max-width:130px" Disabled="@ControlsDisabled" />
                     </div>
 
                     <div style="display:flex; align-items:center; gap:0.5rem;">
                         <RadzenLabel Text="@Localizer["EndDate"]" />
-                        <RadzenDatePicker @bind-Value="visualizationPendingEndDate" DateFormat="MM/dd/yyyy" Style="max-width:130px" />
+                        <RadzenDatePicker @bind-Value="visualizationPendingEndDate" DateFormat="MM/dd/yyyy" Style="max-width:130px" Disabled="@ControlsDisabled" />
                     </div>
 
-                    <RadzenButton Text="@Localizer["Apply"]" ButtonStyle="ButtonStyle.Primary" Click="ApplyVisualizationRange" />
+                    <RadzenButton Text="@Localizer["Apply"]" ButtonStyle="ButtonStyle.Primary" Click="ApplyVisualizationRange" Disabled="@ControlsDisabled" />
                 </RadzenStack>
 
                 <RadzenStack Orientation="Orientation.Horizontal" Gap="1rem" Wrap="FlexWrap.Wrap" AlignItems="AlignItems.Center">
@@ -540,11 +562,12 @@ else
                                         TextProperty="Text"
                                         ValueProperty="Value"
                                         @bind-Value="selectedVisualizationGraphType"
+                                        Disabled="@ControlsDisabled"
                                         Style="width:180px;" />
                     </div>
 
                     <div style="display:flex; align-items:center; gap:0.5rem;">
-                        <RadzenCheckBox TValue="bool" @bind-Value="showVisualizationLabels" />
+                        <RadzenCheckBox TValue="bool" @bind-Value="showVisualizationLabels" Disabled="@ControlsDisabled" />
                         <RadzenLabel Text="Show Data Labels" />
                     </div>
                 </RadzenStack>
@@ -556,10 +579,18 @@ else
                                 MinHeight="300px"
                                 UseCardSurface="false"
                                 Class="mt-4">
-        @if (accountVisualizationSeries.Any())
+        @if (visualizationLoadFailed)
+        {
+            <DataLoadErrorNotice Message="@Localizer["VisualizationLoadFailed"]" Retry="LoadVisualizationDataAsync" Disabled="@ControlsDisabled" />
+        }
+        else if (accountVisualizationSeries.Any())
         {
             <AccountVisualizationChart Data="@accountVisualizationSeries" GraphType="@selectedVisualizationGraphType"
                                        IsInternAccount="@isInternAccountSelected" ShowLabels="@showVisualizationLabels" />
+        }
+        else
+        {
+            <p role="status">@Localizer["NoVisualizationData"]</p>
         }
         </SectionLoadingBoundary>
     }
@@ -594,6 +625,17 @@ private string cachedUserId = string.Empty;
 private readonly Guid componentInstanceId = Guid.NewGuid();
 private bool isHomeInitialized;
 private bool isHomeInitializing;
+private bool ControlsDisabled => !RendererInfo.IsInteractive || isHomeInitializing;
+private bool initialInteractiveWorkStarted;
+private long initialDataVersion;
+private PersistingComponentStateSubscription persistenceSubscription;
+private bool homeLoadFailed;
+private string? failedAccountSelection;
+private bool customSummaryLoadFailed;
+private bool visualizationLoadFailed;
+private bool missingGiftsLoadFailed;
+private bool isMissingGiftsLoading;
+private long missingGiftsRequestVersion;
 private long accountRequestVersion;
 private long customSummaryRequestVersion;
 private long visualizationRequestVersion;
@@ -633,6 +675,7 @@ private sealed class DatePresetOption
     public void Dispose()
     {
         isDisposed = true;
+        persistenceSubscription.Dispose();
         homeCancellation.Cancel();
         homeCancellation.Dispose();
     }
@@ -657,6 +700,10 @@ private bool showMissingGiftDialog;
 
     private async Task ComputeMissingGiftAlertsAsync()
     {
+        var requestVersion = Interlocked.Increment(ref missingGiftsRequestVersion);
+        isMissingGiftsLoading = true;
+        missingGiftsLoadFailed = false;
+        missingGiftDonors = new();
         try
         {
             if (string.IsNullOrWhiteSpace(selectedAccount)) return;
@@ -666,7 +713,7 @@ private bool showMissingGiftDialog;
             var account = dashboardData.UserAccounts.FirstOrDefault(a =>
                 string.Equals(a.SelectionKey, selectedAccount, StringComparison.Ordinal));
 
-            missingGiftDonors = account == null
+            var result = account == null
                 ? new()
                 : await DonorService.GetMissingGiftDonorsAsync(new AccountOptionDto
                 {
@@ -677,26 +724,61 @@ private bool showMissingGiftDialog;
                     AccountNumber = account.AccountNumber,
                     Overhead = account.Overhead
                 }, range);
+            if (requestVersion == missingGiftsRequestVersion)
+                missingGiftDonors = result;
         }
         catch (Exception ex)
         {
-            Logger.LogWarning(ex, "Home: failed to compute missing gift alerts");
-            missingGiftDonors = new();
+            Logger.LogWarning("Home: failed to compute missing gift alerts. ExceptionType={ExceptionType}", ex.GetType().Name);
+            if (requestVersion == missingGiftsRequestVersion)
+                missingGiftsLoadFailed = true;
+        }
+        finally
+        {
+            if (requestVersion == missingGiftsRequestVersion)
+                isMissingGiftsLoading = false;
         }
     }
 
-    protected override Task OnInitializedAsync()
+    protected override async Task OnInitializedAsync()
     {
-        isLoading = true;
-        isAccountDataLoading = true;
-        return Task.CompletedTask;
+        await InitializeHomeAsync();
+        if (!EmbedMode)
+        {
+            persistenceSubscription = PersistentState.RegisterOnPersisting(PersistInitialStateAsync, InteractiveServer);
+        }
     }
 
     protected override Task OnAfterRenderAsync(bool firstRender)
     {
-        if (firstRender)
+        if (isHomeInitialized && !initialInteractiveWorkStarted && !isDisposed)
         {
-            _ = InitializeHomeAsync();
+            initialInteractiveWorkStarted = true;
+            ScheduleInitialDeferredWork();
+            ScheduleInitialWarmup();
+        }
+
+        return Task.CompletedTask;
+    }
+
+    private Task PersistInitialStateAsync()
+    {
+        if (isHomeInitialized && !homeLoadFailed && initialDataVersion == CacheInvalidationVersion.Current
+            && dashboardData.UserAccounts.FirstOrDefault(account => account.SelectionKey == selectedAccount) is { } account)
+        {
+            PersistentState.PersistAsJson(HomePrerenderState.Key, new HomePrerenderState
+            {
+                UserId = cachedUserId,
+                AccountId = account.AccountId,
+                SelectedAccount = selectedAccount,
+                DataVersion = initialDataVersion,
+                StartDate = customStartDate,
+                EndDate = customEndDate,
+                Preset = visualizationSelectedPreset,
+                Dashboard = dashboardData,
+                CustomSummary = customSummary,
+                CustomSummaryLoadFailed = customSummaryLoadFailed
+            });
         }
 
         return Task.CompletedTask;
@@ -710,6 +792,13 @@ private bool showMissingGiftDialog;
         }
 
         isHomeInitializing = true;
+        isLoading = true;
+        isAccountDataLoading = true;
+        homeLoadFailed = false;
+        failedAccountSelection = null;
+        dashboardData = new();
+        isRequestedAccountAccessDenied = false;
+        initialDataVersion = CacheInvalidationVersion.Current;
         var initializationStopwatch = System.Diagnostics.Stopwatch.StartNew();
         Logger.LogInformation(
             "Home initialization started: instance={InstanceId}, embedded={Embedded}",
@@ -758,9 +847,29 @@ private bool showMissingGiftDialog;
                 ? SessionUserStateService.SelectedAccountFund
                 : SessionUserStateService.DefaultAccountFund;
 
+            HomePrerenderState? restoredState = null;
+            if (!EmbedMode && PersistentState.TryTakeFromJson<HomePrerenderState>(HomePrerenderState.Key, out var savedState)
+                && savedState is not null
+                && savedState.Matches(cachedUserId, requestedFund, initialDataVersion, customStartDate, customEndDate, visualizationSelectedPreset))
+            {
+                restoredState = savedState;
+                dashboardData = savedState.Dashboard;
+                customSummary = savedState.CustomSummary;
+                customSummaryLoadFailed = savedState.CustomSummaryLoadFailed;
+                selectedAccount = savedState.SelectedAccount;
+                isInternUser = dashboardData.IsInternUser;
+                canSearchAccounts = dashboardData.CanSearchAccounts;
+                RefreshSelectedAccountMode();
+                isCustomSummaryLoading = false;
+                isLoading = false;
+                isAccountDataLoading = false;
+            }
+
             var homeAuthorization = await HomeAuthorizationService.AuthorizeAsync(cachedUserId, requestedFund);
             if (!homeAuthorization.IsAuthorized || homeAuthorization.SelectedAccount is null)
             {
+                dashboardData = new();
+                selectedAccount = string.Empty;
                 isRequestedAccountAccessDenied = homeAuthorization.IsRequestedAccountAccessDenied;
                 Logger.LogWarning("Home access denied for user {UserId}: {Reason}", cachedUserId, homeAuthorization.Reason);
                 return;
@@ -769,7 +878,16 @@ private bool showMissingGiftDialog;
             requestedFund = string.IsNullOrWhiteSpace(homeAuthorization.SelectedAccount.InternName)
                 ? homeAuthorization.SelectedAccount.Fund
                 : homeAuthorization.SelectedAccount.InternName;
-            dashboardData = await DashboardService.GetDashboardSummaryDataAsync(requestedFund, cachedUserId);
+            var reusePrerenderedData = restoredState is not null
+                && restoredState.AccountId == homeAuthorization.SelectedAccount.AccountId
+                && string.Equals(restoredState.SelectedAccount, requestedFund, StringComparison.Ordinal)
+                && restoredState.DataVersion == CacheInvalidationVersion.Current;
+            if (!reusePrerenderedData)
+            {
+                isLoading = true;
+                isAccountDataLoading = true;
+                dashboardData = await DashboardService.GetDashboardSummaryDataAsync(requestedFund, cachedUserId);
+            }
             isInternUser = dashboardData.IsInternUser;
             canSearchAccounts = dashboardData.CanSearchAccounts;
             isAdminUser = homeAuthorization.Context?.IsAdminOrViewer == true && !homeAuthorization.Context.IsViewer;
@@ -784,7 +902,10 @@ private bool showMissingGiftDialog;
             SessionUserStateService.SelectedAccountFund = selectedAccount;
             SessionUserStateService.DefaultAccountFund = defaultFundFromDto;
             RefreshSelectedAccountMode();
-            await LoadCustomSummaryAsync();
+            if (!reusePrerenderedData)
+            {
+                await LoadCustomSummaryAsync();
+            }
             // Logger.LogInformation("Home init phase=state-prepared elapsedMs={ElapsedMs} selectedAccount={SelectedAccount}", initSw.ElapsedMilliseconds, selectedAccount);
 
             if (!string.IsNullOrWhiteSpace(cachedUserId) && !string.IsNullOrWhiteSpace(selectedAccount))
@@ -806,6 +927,7 @@ private bool showMissingGiftDialog;
         catch (Exception ex)
         {
             Logger.LogError("Home initialization failed. ExceptionType={ExceptionType}", ex.GetType().Name);
+            homeLoadFailed = true;
         }
         finally
         {
@@ -817,8 +939,6 @@ private bool showMissingGiftDialog;
                 componentInstanceId,
                 EmbedMode,
                 initializationStopwatch.ElapsedMilliseconds);
-            ScheduleInitialDeferredWork();
-            ScheduleInitialWarmup();
             await InvokeAsync(StateHasChanged);
         }
     }
@@ -858,6 +978,7 @@ private bool showMissingGiftDialog;
         }
 
         isCustomSummaryLoading = true;
+        customSummaryLoadFailed = false;
         var requestVersion = Interlocked.Increment(ref customSummaryRequestVersion);
         try
         {
@@ -873,13 +994,10 @@ private bool showMissingGiftDialog;
         }
         catch (Exception ex)
         {
-            Logger.LogWarning(ex, "Home: failed to load custom date range summary");
+            Logger.LogWarning("Home: failed to load custom date range summary. ExceptionType={ExceptionType}", ex.GetType().Name);
             if (requestVersion == customSummaryRequestVersion)
             {
-                customSummary = new FinancialSummaryDto
-                {
-                    Period = $"{customStartDate:MM/dd/yyyy} - {customEndDate:MM/dd/yyyy}"
-                };
+                customSummaryLoadFailed = true;
             }
         }
         finally
@@ -970,7 +1088,13 @@ private bool showMissingGiftDialog;
             : new Cya2.Core.ValueObjects.DateRange(state.StartDate, state.EndDate);
     }
 
-    private async Task OnAccountSelectionAsync(object args)
+    private Task OnAccountSelectionAsync(object args) => LoadAccountAsync(args, retry: false);
+
+    private Task RetryHomeAsync() => failedAccountSelection is null
+        ? InitializeHomeAsync()
+        : LoadAccountAsync(failedAccountSelection, retry: true);
+
+    private async Task LoadAccountAsync(object args, bool retry)
     {
         var requestVersion = 0L;
         Logger.LogInformation(
@@ -985,7 +1109,7 @@ private bool showMissingGiftDialog;
             }
 
             var accountName = args?.ToString() ?? string.Empty;
-            if (string.IsNullOrWhiteSpace(accountName) || string.Equals(accountName, selectedAccount, StringComparison.OrdinalIgnoreCase))
+            if (string.IsNullOrWhiteSpace(accountName) || (!retry && string.Equals(accountName, selectedAccount, StringComparison.OrdinalIgnoreCase)))
             {
                 return;
             }
@@ -994,6 +1118,11 @@ private bool showMissingGiftDialog;
             requestVersion = Interlocked.Increment(ref accountRequestVersion);
             Interlocked.Increment(ref customSummaryRequestVersion);
             Interlocked.Increment(ref visualizationRequestVersion);
+            Interlocked.Increment(ref missingGiftsRequestVersion);
+            homeLoadFailed = false;
+            failedAccountSelection = accountName;
+            missingGiftDonors = new();
+            missingGiftsLoadFailed = false;
             isAccountDataLoading = true;
             StateHasChanged();
 
@@ -1008,6 +1137,8 @@ private bool showMissingGiftDialog;
 
             // Reauthorize against current context so revoked normal accounts and intern identity selections cannot reuse stale session values.
             var homeAuthorization = await HomeAuthorizationService.AuthorizeAsync(selectionUserId, accountName);
+            if (requestVersion != accountRequestVersion)
+                return;
             if (!homeAuthorization.IsAuthorized || homeAuthorization.SelectedAccount is null)
             {
                 dashboardData = new FinancialDashboardDto();
@@ -1035,8 +1166,10 @@ private bool showMissingGiftDialog;
             selectedAccount = ResolveSelectedAccount(dashboardData);
             SessionUserStateService.SelectedAccountFund = selectedAccount;
             await LoadCustomSummaryAsync();
+            if (requestVersion != accountRequestVersion) return;
             if (showVisualizations)
                 await LoadVisualizationDataAsync();
+            if (requestVersion != accountRequestVersion) return;
             var selectedAccountDto = dashboardData.UserAccounts.FirstOrDefault(account =>
                 string.Equals(account.SelectionKey, selectedAccount, StringComparison.OrdinalIgnoreCase));
             if (selectedAccountDto is not null)
@@ -1049,6 +1182,7 @@ private bool showMissingGiftDialog;
                     AccountNumber = selectedAccountDto.AccountNumber,
                     Overhead = selectedAccountDto.Overhead
                 }, cachedUserId, isAdminUser, GetDonorSummaryWarmupRange(), homeCancellation.Token);
+                if (requestVersion != accountRequestVersion) return;
                 Logger.LogInformation("Home account selection warmup completed");
             }
             try
@@ -1070,12 +1204,17 @@ private bool showMissingGiftDialog;
                     Logger.LogWarning("Home.accountSelection: skipping server-side persist because UserSelectionService is null or userId empty. serviceNull={ServiceNull}, userIdEmpty={UserIdEmpty}", UserSelectionService == null, string.IsNullOrWhiteSpace(userId));
                 }
             }
-            catch { }
+            catch (Exception ex)
+            {
+                Logger.LogWarning("Home: failed to persist selected account. ExceptionType={ExceptionType}", ex.GetType().Name);
+            }
             await ComputeMissingGiftAlertsAsync();
         }
         catch (Exception ex)
         {
             Logger.LogError("Home account selection failed. ExceptionType={ExceptionType}", ex.GetType().Name);
+            if (requestVersion == accountRequestVersion)
+                homeLoadFailed = true;
         }
         finally
         {
@@ -1131,6 +1270,7 @@ private bool showMissingGiftDialog;
         }
 
         isVisualizationLoading = true;
+        visualizationLoadFailed = false;
         var requestVersion = Interlocked.Increment(ref visualizationRequestVersion);
         try
         {
@@ -1143,6 +1283,12 @@ private bool showMissingGiftDialog;
             {
                 accountVisualizationSeries = result;
             }
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning("Home: failed to load visualization. ExceptionType={ExceptionType}", ex.GetType().Name);
+            if (requestVersion == visualizationRequestVersion)
+                visualizationLoadFailed = true;
         }
         finally
         {

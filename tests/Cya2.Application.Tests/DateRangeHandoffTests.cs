@@ -12,6 +12,27 @@ namespace Cya2.Application.Tests;
 public sealed class DateRangeHandoffTests
 {
     [Fact]
+    public void ThisMonth_DefaultAndAppliedSelectionUseAndRecognizeMonthEnd()
+    {
+        var now = DateTime.Now;
+        var start = new DateTime(now.Year, now.Month, 1);
+        var end = start.AddMonths(1).AddDays(-1);
+        var service = new DateRangeStateService();
+        var state = service.InitializeDateRange(new SessionUserStateService(null!));
+
+        Assert.Equal(DateRangePreset.ThisMonth, state.SelectedPreset);
+        Assert.Equal(start, state.StartDate);
+        Assert.Equal(end, state.EndDate);
+        Assert.Equal(DateRangePreset.ThisMonth, service.DeterminePresetFromDates(start, end));
+        service.ApplyPendingDates(state);
+        Assert.False(state.IsCustomRange);
+        Assert.Equal(DateRangePreset.ThisMonth, state.SelectedPreset);
+
+        if (now.Date != end)
+            Assert.NotEqual(DateRangePreset.ThisMonth, service.DeterminePresetFromDates(start, now.Date));
+    }
+
+    [Fact]
     public void DonationPresentation_IncludesEveryTimeOnSelectedDates()
     {
         var date = new DateTime(2025, 6, 30);

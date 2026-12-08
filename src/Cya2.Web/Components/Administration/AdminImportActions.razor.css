@@ -1,0 +1,30 @@
+.admin-upload-control {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+::deep .admin-upload-input {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
+}
+
+::deep .admin-upload-input:focus-visible + .admin-upload-label {
+    outline: 3px solid #ffbf47;
+    outline-offset: 2px;
+}
+
+@media (forced-colors: active) {
+    ::deep .admin-upload-input:focus-visible + .admin-upload-label {
+        outline-color: Highlight;
+    }
+}

@@ -31,7 +31,7 @@ public static class DateRangeHelper
             DateRangePreset.AllDates => (new DateTime(1900, 1, 1), now),
             DateRangePreset.ThisYear => (new DateTime(now.Year, 1, 1), now),
             DateRangePreset.LastYear => (new DateTime(now.Year - 1, 1, 1), new DateTime(now.Year - 1, 12, 31)),
-            DateRangePreset.ThisMonth => (new DateTime(now.Year, now.Month, 1), now),
+            DateRangePreset.ThisMonth => (new DateTime(now.Year, now.Month, 1), new DateTime(now.Year, now.Month, DateTime.DaysInMonth(now.Year, now.Month))),
             DateRangePreset.LastMonth => GetLastMonthRange(),
             DateRangePreset.Previous12Months => GetPrevious12MonthsRange(),
             _ => (now.AddDays(-30), now)

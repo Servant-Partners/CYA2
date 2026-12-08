@@ -65,14 +65,14 @@ public class FinancialDashboardService : IFinancialDashboardService
     public async Task<FinancialDashboardDto> GetDashboardDataAsync(string accountFund, string userId)
     {
         if (!await IsAuthorizedForDashboardLoadAsync(accountFund, userId))
-            return new FinancialDashboardDto();
+            throw new UnauthorizedAccessException("Dashboard access was denied.");
         return await GetDashboardDataInternalAsync(accountFund, userId, useSessionAccountDataCache: true, includeEmbeddedPayload: false);
     }
 
     public async Task<FinancialDashboardDto> GetDashboardSummaryDataAsync(string accountFund, string userId)
     {
         if (!await IsAuthorizedForDashboardLoadAsync(accountFund, userId))
-            return new FinancialDashboardDto();
+            throw new UnauthorizedAccessException("Dashboard access was denied.");
         return await GetDashboardDataInternalAsync(accountFund, userId, useSessionAccountDataCache: true, includeEmbeddedPayload: false);
     }
 
@@ -139,7 +139,7 @@ public class FinancialDashboardService : IFinancialDashboardService
         string userId)
     {
         if (!(await _authorizationService.ValidateAccountAccessAsync(userId, accountFund)).IsAuthorized)
-            return new FinancialSummaryDto { Period = $"{startDate:MM/dd/yyyy} - {endDate:MM/dd/yyyy}" };
+            throw new UnauthorizedAccessException("Summary access was denied.");
         if (endDate.Date < startDate.Date)
         {
             throw new ArgumentException("The custom summary end date must be on or after the start date.");
@@ -152,20 +152,32 @@ public class FinancialDashboardService : IFinancialDashboardService
 
         if (userContext is null || selectedAccount is null)
         {
-            return new FinancialSummaryDto
-            {
-                Period = $"{startDate:MM/dd/yyyy} - {endDate:MM/dd/yyyy}"
-            };
+            throw new UnauthorizedAccessException("The summary account could not be resolved.");
         }
 
-        var now = DateTime.Now;
-        var broadWindowStart = new DateTime(now.Year - 1, 1, 1);
-        var broadWindowEnd = new DateTime(now.Year, 12, 31);
+        var summaryKey = GetHomeSummaryCacheKey(selectedAccount, DateTime.Now);
+        if (_homeSummaryCache.TryGet(summaryKey, out var summaries))
+        {
+            var matching = new[] { summaries.CurrentMonth, summaries.PriorMonth, summaries.CurrentYear, summaries.PriorYear }
+                .FirstOrDefault(summary => summary.StartDate?.Date == startDate.Date && summary.EndDate?.Date == endDate.Date);
+            if (matching is not null)
+            {
+                _logger.LogInformation("Selected-date summary reused dashboard totals: accountId={AccountId}, start={Start:yyyy-MM-dd}, end={End:yyyy-MM-dd}",
+                    selectedAccount.AccountId, startDate, endDate);
+                return DashboardSummaryBuilder.CopyForRange(matching, startDate, endDate);
+            }
+        }
+
         var cachedData = await GetOrLoadAccountDataAsync(
             selectedAccount,
-            startDate.Date >= broadWindowStart && endDate.Date <= broadWindowEnd ? broadWindowStart : startDate.Date,
-            startDate.Date >= broadWindowStart && endDate.Date <= broadWindowEnd ? broadWindowEnd : endDate.Date,
+            startDate.Date,
+            endDate.Date,
             userId);
+
+        if (!string.IsNullOrWhiteSpace(selectedAccount.InternName))
+            return _summaryBuilder.BuildInternSummaryFromData(selectedAccount,
+                new DonationCalculationData { Donations = cachedData.DonationData, SubAccounts = [] },
+                startDate.Date, endDate.Date, $"{startDate:MM/dd/yyyy} - {endDate:MM/dd/yyyy}");
 
         var result = _summaryBuilder.BuildSummaryFromCache(
             selectedAccount,
@@ -205,7 +217,11 @@ public class FinancialDashboardService : IFinancialDashboardService
 
         if (TryGetCachedBalanceAnchor(account, out var anchorDate, out var anchorBalance))
         {
-            var dataStart = new[] { anchorDate, asOfDate.Date }.Min();
+            if (asOfDate.Date == anchorDate.Date)
+                return anchorBalance;
+
+            // End-of-day anchors already include the lower endpoint's transactions.
+            var dataStart = new[] { anchorDate, asOfDate.Date }.Min().AddDays(1);
             var dataEnd = new[] { anchorDate, asOfDate.Date }.Max();
             var accountingData = await _accountFactDataService.GetAccountingDataAsync(account, userId, dataStart, dataEnd);
             var anchored = _reverseBalanceCalculationService.CalculateFromEndOfDayAnchor(
@@ -290,7 +306,7 @@ public class FinancialDashboardService : IFinancialDashboardService
             if (userContext == null)
             {
                 _logger.LogWarning("Dashboard user context could not be resolved");
-                return dashboard;
+                throw new UnauthorizedAccessException("The dashboard user could not be resolved.");
             }
 
             dashboard.IsInternUser = userContext.IsIntern;
@@ -331,7 +347,7 @@ public class FinancialDashboardService : IFinancialDashboardService
                 dashboard.UserAccounts.Count);
             if (selectedContextAccount == null)
             {
-                return dashboard;
+                throw new UnauthorizedAccessException("The dashboard account could not be resolved.");
             }
 
             var isInternAccount = userContext.IsIntern || !string.IsNullOrWhiteSpace(selectedContextAccount.InternName);
@@ -418,7 +434,7 @@ public class FinancialDashboardService : IFinancialDashboardService
         catch (Exception ex)
         {
             _logger.LogError("Error getting dashboard data. ExceptionType={ExceptionType}", ex.GetType().Name);
-            return new FinancialDashboardDto();
+            throw;
         }
     }
 
@@ -777,6 +793,8 @@ public class FinancialDashboardService : IFinancialDashboardService
         {
             Summary = new FinancialSummaryDto
             {
+                StartDate = startDate.Date,
+                EndDate = endDate.Date,
                 Period = period,
                 TotalDonations = donationTotals.TotalDonations,
                 PrimaryDonations = donationTotals.PrimaryDonations,

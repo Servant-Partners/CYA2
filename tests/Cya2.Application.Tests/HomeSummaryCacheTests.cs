@@ -15,6 +15,166 @@ namespace Cya2.Application.Tests;
 public sealed class HomeSummaryCacheTests
 {
     [Theory]
+    [InlineData("currentMonth")]
+    [InlineData("priorMonth")]
+    [InlineData("currentYear")]
+    [InlineData("priorYear")]
+    public async Task SelectedRange_ReusesEachWarmedPeriodWithoutLoadingFactsOrMutatingSummary(string period)
+    {
+        var now = DateTime.Now;
+        var rows = CreateAccountingHistory(now, 1000);
+        var account = new UserAccountContextAccount { AccountId = 1, Fund = "General", AccountingClass = "Class", AccountNumber = "100", Overhead = 10m };
+        var facts = new Facts(rows);
+        var loader = new AccountingLoader(rows);
+        var service = CreateStandardDashboard(account, loader, new CacheInvalidationVersion(), facts);
+        await service.WarmHomeSummaryFromDataAsync(
+            new Account { AccountId = 1, Fund = "General", AccountingClass = "Class", AccountNumber = "100", Overhead = 10m },
+            new CacheRebuildData
+            {
+                SubAccounts = [new() { Id = 1, AccountId = 1, SubFund = "Separate", Kind = "Separate" }],
+                AccountingByAccountId = new Dictionary<int, List<AccountingRecord>> { [1] = rows },
+                DonationsByAccountId = new Dictionary<int, List<DonationRecord>>
+                {
+                    [1] = [new() { Id = 1, Fund = "General", Date = now.Date, Amount = 60 },
+                        new() { Id = 2, Fund = "Separate", Date = now.Date, Amount = 17 }]
+                }
+            });
+        var dashboard = await service.GetDashboardSummaryDataAsync(account.Fund, "1");
+        var cached = period switch
+        {
+            "currentMonth" => dashboard.CurrentMonth,
+            "priorMonth" => dashboard.PriorMonth,
+            "currentYear" => dashboard.CurrentYear,
+            "priorYear" => dashboard.PriorYear,
+            _ => throw new ArgumentOutOfRangeException(nameof(period))
+        };
+        var label = cached.Period;
+
+        var selected = await service.GetCustomSummaryAsync(account.Fund, cached.StartDate!.Value, cached.EndDate!.Value, "1");
+
+        Assert.NotSame(cached, selected);
+        Assert.Equal(cached.StartDate, selected.StartDate);
+        Assert.Equal(cached.EndDate, selected.EndDate);
+        Assert.Equal(cached.TotalDonations, selected.TotalDonations);
+        Assert.Equal(cached.PrimaryDonations, selected.PrimaryDonations);
+        Assert.Equal(cached.TotalOverhead, selected.TotalOverhead);
+        Assert.Equal(cached.TotalExpenses, selected.TotalExpenses);
+        Assert.Equal(cached.InternalTransfers, selected.InternalTransfers);
+        Assert.Equal(cached.StartingBalance, selected.StartingBalance);
+        Assert.Equal(cached.Balance, selected.Balance);
+        Assert.Equal(cached.AvgMonthlyDonations, selected.AvgMonthlyDonations);
+        Assert.Equal(cached.AvgMonthlyExpenses, selected.AvgMonthlyExpenses);
+        Assert.Equal(cached.SeparateSubfundTotals, selected.SeparateSubfundTotals);
+        selected.SeparateSubfundTotals["Changed"] = 1;
+        selected.TotalDonations = -1;
+        Assert.DoesNotContain("Changed", cached.SeparateSubfundTotals.Keys);
+        Assert.Equal(label, cached.Period);
+        Assert.Equal(0, facts.DonationCalls);
+        Assert.Empty(facts.AccountingRanges);
+        Assert.Equal(0, loader.Calls);
+    }
+
+    [Theory]
+    [InlineData(CacheDataDomains.Donations)]
+    [InlineData(CacheDataDomains.Accounting)]
+    [InlineData(CacheDataDomains.AccountMetadata)]
+    public async Task SelectedRange_DoesNotReuseStaleGeneration(CacheDataDomains domain)
+    {
+        var now = DateTime.Now;
+        var account = new UserAccountContextAccount { AccountId = 1, Fund = "General", AccountingClass = "Class", AccountNumber = "100" };
+        var rows = CreateAccountingHistory(now, 1000);
+        var facts = new Facts(rows);
+        var versions = new CacheInvalidationVersion();
+        var service = CreateStandardDashboard(account, new AccountingLoader(rows), versions, facts);
+        var dashboard = await service.GetDashboardSummaryDataAsync(account.Fund, "1");
+        versions.Invalidate(domain);
+
+        await service.GetCustomSummaryAsync(account.Fund, dashboard.CurrentMonth.StartDate!.Value, dashboard.CurrentMonth.EndDate!.Value, "1");
+
+        Assert.Equal(1, facts.DonationCalls);
+        Assert.NotEmpty(facts.AccountingRanges);
+    }
+
+    [Fact]
+    public async Task SelectedRange_CachedTotalsDoNotBypassRevokedAccess()
+    {
+        var account = new UserAccountContextAccount { AccountId = 1, Fund = "General" };
+        var access = new AllowDashboardAccess();
+        var facts = new Facts([]);
+        var service = CreateStandardDashboard(account, new AccountingLoader([]), new CacheInvalidationVersion(), facts, access);
+        var dashboard = await service.GetDashboardSummaryDataAsync(account.Fund, "1");
+        access.Deny = true;
+
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => service.GetCustomSummaryAsync(account.Fund,
+            dashboard.CurrentMonth.StartDate!.Value, dashboard.CurrentMonth.EndDate!.Value, "1"));
+
+        Assert.Equal(0, facts.DonationCalls);
+        Assert.Empty(facts.AccountingRanges);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task DashboardFailure_PropagatesAndRetryLoadsRealData(bool summaryOnly)
+    {
+        var account = new UserAccountContextAccount { AccountId = 1, Fund = "General", AccountingClass = "Class", AccountNumber = "100" };
+        var rows = CreateAccountingHistory(DateTime.Now, 1000);
+        var failure = new InvalidOperationException("Synthetic load failure");
+        var loader = new AccountingLoader(rows) { LoadException = failure };
+        var service = CreateStandardDashboard(account, loader, new CacheInvalidationVersion(), new Facts(rows));
+        Func<Task<FinancialDashboardDto>> load = summaryOnly
+            ? () => service.GetDashboardSummaryDataAsync(account.Fund, "1")
+            : () => service.GetDashboardDataAsync(account.Fund, "1");
+
+        Assert.Same(failure, await Assert.ThrowsAsync<InvalidOperationException>(load));
+        loader.LoadException = null;
+        var recovered = await load();
+        Assert.True(recovered.HasAccountData);
+        Assert.Equal(20m, recovered.PriorYear.TotalExpenses);
+        Assert.True(loader.Calls >= 2);
+    }
+
+    [Theory]
+    [InlineData("dashboard")]
+    [InlineData("summaryDashboard")]
+    [InlineData("customSummary")]
+    public async Task DeniedReportingAccess_DoesNotReturnEmptyOrZeroResults(string operation)
+    {
+        var account = new UserAccountContextAccount { AccountId = 1, Fund = "General" };
+        var loader = new AccountingLoader([]);
+        var service = CreateStandardDashboard(account, loader, new CacheInvalidationVersion(), new Facts([]), new AllowDashboardAccess { Deny = true });
+        var start = new DateTime(2024, 1, 1);
+        Task load = operation switch
+        {
+            "dashboard" => service.GetDashboardDataAsync(account.Fund, "1"),
+            "summaryDashboard" => service.GetDashboardSummaryDataAsync(account.Fund, "1"),
+            "customSummary" => service.GetCustomSummaryAsync(account.Fund, start, start.AddMonths(1), "1"),
+            _ => throw new ArgumentOutOfRangeException(nameof(operation))
+        };
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => load);
+        Assert.Equal(0, loader.Calls);
+    }
+
+    [Fact]
+    public async Task VisualizationFailure_DoesNotReturnPreviouslyCalculatedMonths()
+    {
+        var start = new DateTime(2024, 3, 1);
+        var account = new UserAccountContextAccount { AccountId = 1, Fund = "General", AccountingClass = "Class", AccountNumber = "100" };
+        var failure = new InvalidOperationException("Synthetic second-month failure");
+        var facts = new Facts([]) { FailAccountingStart = start.AddMonths(1), AccountingException = failure };
+        var service = CreateStandardDashboard(account, new AccountingLoader([]), new CacheInvalidationVersion(), facts);
+
+        Assert.Same(failure, await Assert.ThrowsAsync<InvalidOperationException>(() => service.GetMonthlyVisualizationAsync(account.Fund, start, start.AddMonths(2).AddDays(-1), "1")));
+        Assert.Contains(facts.AccountingRanges, range => range.StartDate == start);
+        Assert.Contains(facts.AccountingRanges, range => range.StartDate == start.AddMonths(1));
+
+        facts.AccountingException = null;
+        var recovered = await service.GetMonthlyVisualizationAsync(account.Fund, start, start.AddMonths(2).AddDays(-1), "1");
+        Assert.Equal(new[] { start, start.AddMonths(1) }, recovered.Select(point => point.MonthStart));
+        Assert.All(recovered, point => Assert.Equal(0m, point.ExpenseTotal));
+    }
+
+    [Theory]
     [InlineData(false, 1000)]
     [InlineData(true, 1000)]
     [InlineData(false, -1000)]
@@ -122,7 +282,7 @@ public sealed class HomeSummaryCacheTests
     ];
 
     private static FinancialDashboardService CreateStandardDashboard(UserAccountContextAccount account, AccountingLoader loader,
-        CacheInvalidationVersion versions, Facts facts)
+        CacheInvalidationVersion versions, Facts facts, IUserAuthorizationService? authorization = null)
     {
         var classification = new ExpenseClassificationService();
         var calculations = new AccountCalculationService(classification, new AccountingTransactionProcessor(classification), facts);
@@ -130,18 +290,20 @@ public sealed class HomeSummaryCacheTests
             calculations, new ReverseBalanceCalculationService(classification),
             new DonationDataCache(NullLogger<DonationDataCache>.Instance), new EmptyDonationLoader(),
             new AccountingDataCache(NullLogger<AccountingDataCache>.Instance), loader,
-            new DashboardContext(account), null!, new AllowDashboardAccess(), new AccountBalanceCache(), versions,
+            new DashboardContext(account), null!, authorization ?? new AllowDashboardAccess(), new AccountBalanceCache(), versions,
             new HomeSummaryCache(NullLogger<HomeSummaryCache>.Instance), facts);
     }
 
     private sealed class AccountingLoader(List<AccountingRecord> rows) : IAccountingDataCacheLoader
     {
         public int Calls { get; private set; }
+        public Exception? LoadException { get; set; }
         public List<DateRange> Ranges { get; } = [];
         public Task<AccountingDataCacheEntry> LoadAsync(UserAccountContextAccount account, DateRange queryRange, AccountingDataCacheKey key, CancellationToken cancellationToken = default)
         {
             Calls++;
             Ranges.Add(queryRange);
+            if (LoadException is not null) return Task.FromException<AccountingDataCacheEntry>(LoadException);
             return Task.FromResult(new AccountingDataCacheEntry(key,
                 rows.Where(row => queryRange.Contains(row.Date)).Select(row => new AccountingCacheRecord(row.Id, row.Date, row.Num, row.Amount, row.Account, row.Type, row.AccountingClass, row.AccountNumber)), DateTime.UtcNow));
         }
@@ -155,13 +317,21 @@ public sealed class HomeSummaryCacheTests
 
     private sealed class Facts(List<AccountingRecord> rows) : IAccountFactDataService
     {
+        public int DonationCalls { get; private set; }
         public List<DateRange> AccountingRanges { get; } = [];
-        public Task<DonationCalculationData> GetDonationDataAsync(UserAccountContextAccount account, string userId, DateTime startDate, DateTime endDate, CancellationToken cancellationToken = default) =>
-            Task.FromResult(new DonationCalculationData());
+        public DateTime? FailAccountingStart { get; set; }
+        public Exception? AccountingException { get; set; }
+        public Task<DonationCalculationData> GetDonationDataAsync(UserAccountContextAccount account, string userId, DateTime startDate, DateTime endDate, CancellationToken cancellationToken = default)
+        {
+            DonationCalls++;
+            return Task.FromResult(new DonationCalculationData());
+        }
         public Task<List<AccountingRecord>> GetAccountingDataAsync(UserAccountContextAccount account, string userId, DateTime startDate, DateTime endDate, CancellationToken cancellationToken = default)
         {
             var range = new DateRange(startDate, endDate);
             AccountingRanges.Add(range);
+            if (startDate == FailAccountingStart && AccountingException is not null)
+                return Task.FromException<List<AccountingRecord>>(AccountingException);
             return Task.FromResult(rows.Where(row => range.Contains(row.Date)).ToList());
         }
     }
@@ -274,9 +444,10 @@ public sealed class HomeSummaryCacheTests
 
     private sealed class AllowDashboardAccess : IUserAuthorizationService
     {
+        public bool Deny { get; set; }
         public Task<UserAuthorizationResult> ValidateUserAsync(string userIdentifier) => Allowed();
         public Task<UserAuthorizationResult> ValidateAccountAccessAsync(string userIdentifier, int accountId) => Allowed();
         public Task<UserAuthorizationResult> ValidateAccountAccessAsync(string userIdentifier, string accountFund) => Allowed();
-        private static Task<UserAuthorizationResult> Allowed() => Task.FromResult(new UserAuthorizationResult(true, true, false, false, 12, string.Empty));
+        private Task<UserAuthorizationResult> Allowed() => Task.FromResult(new UserAuthorizationResult(!Deny, true, false, false, 12, string.Empty));
     }
 }

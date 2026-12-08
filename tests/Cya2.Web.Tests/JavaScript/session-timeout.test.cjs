@@ -7,6 +7,21 @@ const { randomUUID } = require('node:crypto');
 const source = readFileSync(resolve(__dirname, '..', '..', '..', 'src', 'Cya2.Web', 'wwwroot', 'js', 'auth-redirect.js'), 'utf8');
 const minute = 60000;
 
+test('session helpers are available before Blazor can initialize interactive components', () => {
+    const layout = readFileSync(resolve(__dirname, '..', '..', '..', 'src', 'Cya2.Web', 'Components', 'Layout', 'MainLayout.razor'), 'utf8');
+    const scripts = [...layout.matchAll(/<script\b([^>]*)\bsrc="([^"]+)"[^>]*><\/script>/g)];
+    const bootstrap = scripts.findIndex(script => script[2] === '/_framework/blazor.server.js');
+    const auth = scripts.findIndex(script => script[2] === '/js/auth-redirect.js');
+    assert.ok(auth >= 0 && bootstrap > auth, 'Session helpers must load before Blazor starts.');
+    assert.doesNotMatch(scripts[auth][0], /\s(?:async|defer|type)\b/, 'Session helpers must execute synchronously.');
+
+    const window = {};
+    runInNewContext(source, { window });
+    for (const method of ['startSessionMonitor', 'stopSessionMonitor', 'notifySignedOut']) {
+        assert.equal(typeof window.authHelpers[method], 'function');
+    }
+});
+
 class Target {
     handlers = new Map();
     addEventListener(name, callback, options = {}) {
