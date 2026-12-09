@@ -26,15 +26,15 @@ jobs:
           fetch-depth: 0
 
       - name: Scan for secrets
-        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false
+        if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.fork == false && github.actor != 'dependabot[bot]')
         uses: gitleaks/gitleaks-action@v3
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITLEAKS_LICENSE: ${{ secrets.GITLEAKS_LICENSE }}
 
       - name: Report fork secret-scan limitation
-        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork == true
-        run: echo '::notice::Gitleaks requires repository secrets and is not run for fork pull requests; the main-branch scan still runs after merge.'
+        if: github.event_name == 'pull_request' && (github.event.pull_request.head.repo.fork == true || github.actor == 'dependabot[bot]')
+        run: echo '::notice::Gitleaks requires repository secrets and is not run for fork or Dependabot pull requests; the main-branch scan still runs after merge.'
 
       - name: Set up .NET
         uses: actions/setup-dotnet@v6
