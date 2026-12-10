@@ -6,7 +6,7 @@ using Cya2.Core.Utilities;
 
 namespace Cya2.Application.Services;
 
-public class UserAccountContextService : IUserAccountContextService
+public class UserAccountContextService : IUserAccountContextService, ICachedUserAccountContextService
 {
     private readonly IUserRepository _userRepository;
     private readonly IUserAccountAccessRepository _userAccountAccessRepository;
@@ -106,6 +106,17 @@ public class UserAccountContextService : IUserAccountContextService
             _logger.LogError("Failed to build user account context. ExceptionType={ExceptionType}", ex.GetType().Name);
             throw;
         }
+    }
+
+    public bool TryGetContext(string userId, UserAuthorizationResult authorization, out UserAccountContext context)
+    {
+        context = default!;
+        return authorization.IsAuthorized
+            && !string.IsNullOrWhiteSpace(userId)
+            && TryGetCachedContext(userId.Trim(), _cacheInvalidationVersion.GetGeneration(
+                CacheDataDomains.AccountMetadata | CacheDataDomains.Authorization), authorization.CanAccessAllAccounts, out context)
+            && context.UserId == authorization.UserId
+            && context.IsViewer == authorization.IsViewer;
     }
 
     public UserAccountContextAccount? ResolveSelectedAccount(UserAccountContext context, string? preferredIdentity)

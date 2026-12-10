@@ -6,11 +6,17 @@
 @using System.Security.Claims
 @using cya2.Components.Shared
 @using cya2.Components.Donations
+@using cya2.Components.Reporting
+@using static Microsoft.AspNetCore.Components.Web.RenderMode
 @inject AuthenticationStateProvider AuthStateProvider
 @inject Cya2.Application.Interfaces.ISessionUserStateService SessionUserStateService
 @inject DialogService DialogService
 @inject Cya2.Application.Interfaces.IUserIdResolver UserIdResolver
-@rendermode @(new InteractiveServerRenderMode(prerender: false))
+@rendermode InteractiveServer
+@inherits ReportingPageBase<DonationDataDto>
+@inject ICacheInvalidationVersion CacheVersions
+@inject IUserAuthorizationService AuthorizationService
+@inject IUserOverflowWarmupService OverflowWarmup
 @inject IStringLocalizer<Resource> Localizer
 @inject ILogger<Donations> Logger
 @inject Cya2.Application.Interfaces.IUserSelectionService UserSelectionService
@@ -27,8 +33,6 @@
 @inject IDonationService DonationService
 @inject IDonationPresentationService DonationPresentationService
 @inject IDateRangeStateService DateRangeStateService
-
-@attribute [StreamRendering]
 
 <PageTitle>@Localizer["Donations"]</PageTitle>
 
@@ -240,6 +244,7 @@
 
 </style>
 
+<div class="reporting-page" inert="@(!RendererInfo.IsInteractive)" aria-busy="@isLoading">
 <RadzenStack Orientation="Orientation.Vertical" Gap="15px" Class="rz-p-4" Style="padding-top:0.5rem; max-width:100%; overflow-x:hidden; box-sizing:border-box;">
 
     <RadzenStack Orientation="Orientation.Horizontal"
@@ -259,6 +264,7 @@
                     <RadzenLabel Text="@Localizer["CommonRanges"]" />
                     <!-- Preset dropdown -->
                 <RadzenDropDown TValue="DateRangePreset"
+                                Disabled="@ControlsDisabled"
                                 Data="@presetOptions"
                                 TextProperty="Text"
                                 ValueProperty="Value"
@@ -288,15 +294,18 @@
                     <div class="date-range-field">
                         <RadzenLabel Text="@Localizer["StartDate"]" />
                         <RadzenDatePicker @bind-Value="@dateRangeState.PendingStartDate" DateFormat="MM/dd/yyyy" Style="max-width:130px"
+                                          Disabled="@ControlsDisabled"
                                           Change="@OnDatePickerChanged" />
                     </div>
                     <div class="date-range-field">
                         <RadzenLabel Text="@Localizer["EndDate"]" />
                         <RadzenDatePicker @bind-Value="@dateRangeState.PendingEndDate" DateFormat="MM/dd/yyyy" Style="max-width:130px"
+                                          Disabled="@ControlsDisabled"
                                           Change="@OnDatePickerChanged" />
                     </div>
                     </div>
                     <RadzenButton Text="@Localizer["Apply"]"
+                                  Disabled="@ControlsDisabled"
                                   Click="@selectDateRange"
                                   Size="ButtonSize.Small"
                                   Style="height: 38px;"
@@ -316,6 +325,7 @@
                     else
                     {
                     <AccountSelector TItem="AccountOptionDto" TValue="string"
+                                     Disabled="@ControlsDisabled"
                                      Data="@donationData.UserAccounts"
                                      TextProperty="DisplayName"
                                      ValueProperty="SelectionKey"
@@ -333,6 +343,7 @@
                     <RadzenStack Orientation="Orientation.Vertical" Gap="0.2rem" Class="sub-account-control" Style="margin-top: 0.5rem;">
                         <RadzenText TextStyle="TextStyle.Body2" Style="color: #666; font-size: 0.9rem;">Sub Account</RadzenText>
                         <RadzenDropDown TValue="string"
+                                        Disabled="@ControlsDisabled"
                                         Data="@subAccountOptions"
                                         TextProperty="DisplayText" 
                                         ValueProperty="Value"
@@ -361,14 +372,17 @@
                  AlignItems="AlignItems.Center"
                  Class="view-mode-buttons rz-mt-3">
         <RadzenButton Text="@Localizer["Grid"]"
+                      Disabled="@ControlsDisabled"
                       ButtonStyle="@(currentView == ViewMode.GivingGrid ? ButtonStyle.Primary : ButtonStyle.Light)"
                       Size="ButtonSize.Small"
                       Click="@(() => SetView(ViewMode.GivingGrid))" />
         <RadzenButton Text="@Localizer["List"]"
+                      Disabled="@ControlsDisabled"
                       ButtonStyle="@(currentView == ViewMode.DonationList ? ButtonStyle.Primary : ButtonStyle.Light)"
                       Size="ButtonSize.Small"
                       Click="@(() => SetView(ViewMode.DonationList))" />
         <RadzenButton Text="@Localizer["Graph"]"
+                      Disabled="@ControlsDisabled"
                       ButtonStyle="@(currentView == ViewMode.Graphs ? ButtonStyle.Primary : ButtonStyle.Light)"
                       Size="ButtonSize.Small"
                       Click="@(() => SetView(ViewMode.Graphs))" />
@@ -377,7 +391,7 @@
         {
             <div style="display:flex; align-items:center; gap:0.4rem; margin-left:0.75rem;">
                 <RadzenLabel Text="@Localizer["CompactView"]" />
-                <RadzenCheckBox TValue="bool" @bind-Value="useCompactView" />
+                <RadzenCheckBox TValue="bool" @bind-Value="useCompactView" Disabled="@ControlsDisabled" />
             </div>
         }
     </RadzenStack>
@@ -414,9 +428,15 @@
         </SectionLoadingBoundary>
     }
 </RadzenStack>
+</div>
 
 @code {
     private bool _isDisposed;
+    protected override string PrerenderKey => "Donations.InitialData";
+    private PersistingComponentStateSubscription persistenceSubscription;
+    private ReportingPrerenderState<DonationDataDto>? prerenderState;
+    private bool deferToInteractive;
+    private bool ControlsDisabled => !RendererInfo.IsInteractive || isLoading;
     private DonationDataDto donationData = new();
     private List<DonationRowDto> donations = new();
     private List<DonationRowDto> selectedDonations = new();
@@ -454,11 +474,12 @@
     private DateRangeStateDto dateRangeState = new();
     private List<DateRangePresetOptionDto> presetOptions = new();
 
-    protected override async Task OnInitializedAsync()
+    protected override async Task InitializePageAsync()
     {
         try
         {
             var authState = await AuthStateProvider.GetAuthenticationStateAsync();
+            MarkLoadPhase("authentication-state-response");
             var user = authState.User;
 
             userId = SessionHydrationService.HydrateForUser(user);
@@ -472,35 +493,43 @@
             presetOptions = GetPresetOptions();
 
             dateRangeState = DateRangeStateService.InitializeDateRange(SessionUserStateService);
+            MarkLoadPhase("session-and-range-ready");
 
             // Only use the middleware-populated SelectedAccountFund on initialization. Do NOT fall back to DefaultAccountFund here.
             // If middleware didn't provide a selection, leave selectedAccount empty and do not overwrite session —
             // UI will display server-chosen account from service response but we won't persist it unless the user explicitly selects.
             selectedAccount = SessionUserStateService.SelectedAccountFund ?? string.Empty;
+            if (RendererInfo.IsInteractive && (!SessionUserStateService.SelectedStartDate.HasValue || !SessionUserStateService.SelectedEndDate.HasValue))
+            {
+                DateRangeStateService.SaveDateRangeToSessionState(SessionUserStateService, dateRangeState);
+                DateRangeSelectionService.SetDateRange(userId, dateRangeState.StartDate, dateRangeState.EndDate, dateRangeState.SelectedPreset.ToString());
+            }
 
             await LoadDonationsData(selectedAccount, selectedSubAccount);
-            
-            if (!SessionUserStateService.SelectedStartDate.HasValue || !SessionUserStateService.SelectedEndDate.HasValue)
-            {
-                await selectDateRange();
-            }
-            else
-            {
-                selectedDonations = DonationPresentationService.FilterByDateRange(donations, dateRangeState.StartDate, dateRangeState.EndDate);
-                BuildPivot();
-            }
-
-            isLoading = false;
         }
-        catch (Exception)
+        catch (Exception ex)
         {
+            PageLogger.LogError("Reporting initialization failed. ExceptionType={ExceptionType}", ex.GetType().Name);
             errorMessage = Localizer["SafeOperationError"];
             isLoading = false;
         }
+        finally
+        {
+            if (!IsPageDisposed)
+                persistenceSubscription = PersistentState.RegisterOnPersisting(PersistInitialStateAsync, InteractiveServer);
+        }
+    }
+
+    private Task PersistInitialStateAsync()
+    {
+        if (prerenderState is not null && prerenderState.DataVersion == CacheVersions.Current)
+            PersistentState.PersistAsJson(PrerenderKey, prerenderState);
+        return Task.CompletedTask;
     }
 
     private async Task LoadDonationsData(string accountName, string subAccountValue, bool explicitSelection = false)
     {
+        var loadStarted = System.Diagnostics.Stopwatch.GetTimestamp();
         try
         {
             isLoading = true;
@@ -518,13 +547,40 @@
                 }
             }
 
-            var dto = await DonationService.GetDonationDataAsync(
+            var version = CacheVersions.Current;
+            var range = new Cya2.Core.ValueObjects.DateRange(dateRangeState.StartDate, dateRangeState.EndDate);
+            var source = RendererInfo.IsInteractive ? "handoff" : "cache-probe";
+            MarkLoadPhase("data-read-started");
+            var dto = RendererInfo.IsInteractive
+                ? await ReportingPrerenderState<DonationDataDto>.TryRestoreAsync(PersistentState, PrerenderKey,
+                    AuthorizationService, CacheVersions, OverflowWarmup, PageLogger, userId, passedAccount ?? string.Empty, subAccountValue, dateRangeState, TakePendingState())
+                : DonationService is ICachedDonationService cached
+                    ? await cached.TryGetCachedDonationDataAsync(passedAccount ?? string.Empty, subAccountValue, range, userId)
+                    : null;
+            if (!RendererInfo.IsInteractive && (dto is null || version != CacheVersions.Current))
+            {
+                deferToInteractive = true;
+                MarkLoadPhase("cache-probe-miss-deferred");
+                return;
+            }
+            if (dto is null)
+            {
+                source = "normal";
+                dto = await DonationService.GetDonationDataAsync(
                 passedAccount ?? string.Empty,
                 subAccountValue,
-                new Cya2.Core.ValueObjects.DateRange(dateRangeState.StartDate, dateRangeState.EndDate),
+                range,
                 userId,
                 isAdminOrViewer,
                 forceRefresh: false) ?? new DonationDataDto();
+            }
+            MarkLoadPhase("data-response");
+            PageLogger.LogInformation("Reporting data response: source={Source}, rows={Rows}, elapsedMs={ElapsedMs:F1}",
+                source, dto.Donations?.Count, System.Diagnostics.Stopwatch.GetElapsedTime(loadStarted).TotalMilliseconds);
+
+            if (!RendererInfo.IsInteractive && dto.UserAccounts.FirstOrDefault(account => account.SelectionKey == dto.SelectedAccount) is { } renderedAccount)
+                prerenderState = ReportingPrerenderState<DonationDataDto>.Capture(dto, userId, renderedAccount,
+                    passedAccount ?? string.Empty, subAccountValue, dateRangeState, version, dto.CanSearchAccounts);
 
             var dtoUserAccounts = dto.UserAccounts ?? new List<AccountOptionDto>();
             var dtoDonations = dto.Donations ?? new List<DonationRowDto>();
@@ -583,7 +639,7 @@
                     Logger.LogWarning(ex, "[Donations] Failed to persist server-side selection after explicit selection");
                 }
             }
-            else
+            else if (RendererInfo.IsInteractive)
             {
                 if (string.IsNullOrWhiteSpace(SessionUserStateService.SelectedAccountFund) && !string.IsNullOrWhiteSpace(selectedAccount))
                 {
@@ -606,25 +662,29 @@
 
             selectedDonations = DonationPresentationService.FilterByDateRange(donations, dateRangeState.StartDate, dateRangeState.EndDate);
             BuildPivot();
+            MarkLoadPhase("presentation-ready");
 
         }
-        catch (Exception)
+        catch (Exception ex)
         {
+            PageLogger.LogError("Reporting load failed. ExceptionType={ExceptionType}", ex.GetType().Name);
             errorMessage = Localizer["SafeOperationError"];
         }
         finally
         {
-            isLoading = false;
-            if (!_isDisposed)
+            isLoading = deferToInteractive && !RendererInfo.IsInteractive;
+            if (!_isDisposed && !IsPageInitializing)
             {
                 await InvokeAsync(StateHasChanged);
             }
         }
     }
 
-    public void Dispose()
+    public override void Dispose()
     {
+        base.Dispose();
         _isDisposed = true;
+        persistenceSubscription.Dispose();
     }
 
 

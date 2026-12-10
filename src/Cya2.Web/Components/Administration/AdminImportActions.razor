@@ -14,14 +14,14 @@
         <!-- Right group: upload controls -->
         <RadzenStack Orientation="Orientation.Horizontal" AlignItems="AlignItems.Center" Gap="0.75rem" Class="admin-top-right" Style="max-width:100%; box-sizing:border-box;">
             <div class="admin-upload-control">
-                <InputFile id="donationFileInput" class="admin-upload-input" OnChange="OnDonationInputFileChange" accept=".xlsx" />
+                <InputFile id="donationFileInput" class="admin-upload-input" OnChange="OnDonationInputFileChange" accept=".xlsx" disabled="@ControlsDisabled" />
                 <label for="donationFileInput" class="rz-button rz-button-primary admin-upload-label" style="background-color:#0a3b6b; border-color:#0a3b6b; color: white; cursor: pointer; display:inline-flex; align-items:center; gap:0.5rem; padding:0 0.75rem; border-radius:4px; height:38px; font-size:14px;font-weight:600;">
                     @Localizer["UploadDonationData"]
                 </label>
             </div>
 
             <div class="admin-upload-control">
-                <InputFile id="accountingFileInput" class="admin-upload-input" OnChange="OnAccountingInputFileChange" accept=".xlsx" />
+                <InputFile id="accountingFileInput" class="admin-upload-input" OnChange="OnAccountingInputFileChange" accept=".xlsx" disabled="@ControlsDisabled" />
                 <label for="accountingFileInput" class="rz-button rz-button-primary admin-upload-label" style="background-color:#0a3b6b; border-color:#0a3b6b; color: white; cursor: pointer; display:inline-flex; align-items:center; gap:0.5rem; padding:0 0.75rem; border-radius:4px; height:38px; font-size:14px;font-weight:600;">
                     @Localizer["UploadAccountingData"]
                 </label>
@@ -32,6 +32,7 @@
                           ButtonStyle="ButtonStyle.Danger"
                           Icon="history"
                           Class="admin-rollback-btn"
+                          Disabled="@ControlsDisabled"
                           Click="@(async () => await OpenRollbackDialog())" />
         </RadzenStack>
 
@@ -100,6 +101,8 @@
 @code {
     [Parameter, EditorRequired] public Action<NotificationMessage> NotifyAdmin { get; set; } = default!;
     [Parameter, EditorRequired] public object RollbackSectionId { get; set; } = default!;
+    [Parameter] public bool Disabled { get; set; }
+    private bool ControlsDisabled => Disabled || !RendererInfo.IsInteractive;
         private bool showRollbackDialog = false;
         private string rollbackTarget = string.Empty; // "donations", "accounting", "both"
         private string rollbackStatus = string.Empty;

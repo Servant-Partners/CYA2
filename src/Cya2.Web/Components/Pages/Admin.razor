@@ -1,5 +1,7 @@
 @page "/admin"
+@implements IDisposable
 @using Microsoft.AspNetCore.Authorization
+@using static Microsoft.AspNetCore.Components.Web.RenderMode
 @using cya2.Components.Shared
 @using cya2.Components.Administration
 @using Microsoft.AspNetCore.Components.Sections
@@ -12,7 +14,7 @@
 @inject NotificationService NotificationService
 @using Cya2.Core.Entities
 @inject ILogger<Admin> _logger
-@rendermode @(new InteractiveServerRenderMode(prerender: false))
+@rendermode InteractiveServer
 @using Radzen.Blazor
 @using Radzen
 @using Cya2.Shared.Utilities
@@ -34,11 +36,19 @@
 @inject IAccountImportService AccountImportService
 @inject IUserImportService UserImportService
 @inject Cya2.Application.Services.InternAccountService InternAccountService
+@inject PersistentComponentState PersistentState
+@inject ICacheInvalidationVersion CacheInvalidationVersion
 
 <RadzenStack Orientation="Orientation.Vertical" Gap="1rem" Class="rz-pt-0 rz-px-4 rz-pb-4" Style="max-width:100%; overflow-x:hidden; box-sizing:border-box;">
+    @if (adminInitializationFailed)
+    {
+        <DataLoadErrorNotice Message="@Localizer["SafeOperationError"]" Retry="InitializeAdminDataAsync"
+                             Disabled="@(!RendererInfo.IsInteractive || isAdminInitializing)" />
+    }
     <!-- Top row: accounts buttons on the left, upload buttons on the right -->
     <RadzenStack Orientation="Orientation.Horizontal" AlignItems="AlignItems.Center" JustifyContent="JustifyContent.SpaceBetween" Gap="1rem" Class="rz-mb-3 admin-top-row" Style="max-width:100%; box-sizing:border-box;">
         <RadzenButton Icon="menu"
+                      Disabled="@ControlsDisabled"
                       ButtonStyle="ButtonStyle.Light"
                       Class="admin-toolbar-toggle"
                       Click="@(() => showAdminToolbarButtons = !showAdminToolbarButtons)" />
@@ -47,21 +57,24 @@
         <!-- Left group: existing account dialogs -->
         <RadzenStack Orientation="Orientation.Horizontal" AlignItems="AlignItems.Center" Gap="1rem" Class="admin-top-left" Style="max-width:100%; box-sizing:border-box;">
             <RadzenButton Text="@Localizer["AccountsOverview"]"
+                          Disabled="@ControlsDisabled"
                           ButtonStyle="ButtonStyle.Primary"
                           Style="background-color: #0a3b6b; border-color: #0a3b6b;"
                           Click="@(async () => await OpenAccountsOverviewDialog())" />
 
             <RadzenButton Text="@Localizer["AccountSummaries"]"
+                          Disabled="@ControlsDisabled"
                           ButtonStyle="ButtonStyle.Primary"
                           Style="background-color: #0a3b6b; border-color: #0a3b6b;"
                           Click="@(async () => await OpenAccountSummariesDialog())" />
             <RadzenButton Text="@Localizer["FundRefrences"]"
+                          Disabled="@ControlsDisabled"
                           ButtonStyle="ButtonStyle.Primary"
                           Style="background-color: #0a3b6b; border-color: #0a3b6b;"
                           Click="@(async () => await OpenFundReferencesDialog())" />
         </RadzenStack>
 
-        <AdminImportActions NotifyAdmin="@OnImportNotification" RollbackSectionId="@rollbackSectionId" />
+        <AdminImportActions NotifyAdmin="@OnImportNotification" RollbackSectionId="@rollbackSectionId" Disabled="@ControlsDisabled" />
         </div>
     </RadzenStack>
 
@@ -89,6 +102,7 @@
                         </RadzenStack>
                         <RadzenFormField Variant="Variant.Outlined" Style="flex: 1;">
                             <CustomDropdown TItem="string" TValue="string" Data="@(new[] { "Primary", "Sub", "Intern" })"
+                                            Disabled="@ControlsDisabled"
                                             AccessibleName="@Localizer["ManageFundraisingAccounts"]"
                                             TextSelector="@(mode => Localizer[mode == "Primary" ? "PrimaryAccount" : mode == "Sub" ? "SecondaryFund" : "InternAccount"].Value)"
                                             ValueSelector="@(mode => mode)" @bind-Value="accountManagementMode" />
@@ -101,6 +115,7 @@
                             <RadzenText TextStyle="TextStyle.Subtitle2" Class="admin-label" Style="font-weight: bold; width: 220px;">@Localizer["InternAccount"]</RadzenText>
                             <RadzenFormField Variant="Variant.Outlined" Style="flex: 1;">
                                 <CustomDropdown TItem="Account" TValue="int" Data="@internAccountOptions"
+                                                Disabled="@ControlsDisabled"
                                                 AccessibleName="@Localizer["InternAccount"]"
                                                 TextSelector="@(account => account.DisplayName ?? string.Empty)" ValueSelector="@(account => account.AccountId)"
                                                 Value="@selectedInternAccountId" ValueChanged="@((int value) => SelectInternAccount(value))"
@@ -110,7 +125,7 @@
                         <RadzenStack Orientation="Orientation.Horizontal" AlignItems="AlignItems.Center" Gap="2rem" Class="admin-form-row">
                             <RadzenText TextStyle="TextStyle.Subtitle2" Class="admin-label" Style="font-weight: bold; width: 220px;">@Localizer["InternName"]</RadzenText>
                             <RadzenFormField Variant="Variant.Outlined" Style="flex: 1;">
-                                <RadzenTextBox @bind-Value="internAccountName" MaxLength="255" Placeholder="@Localizer["InternName"]" />
+                                <RadzenTextBox @bind-Value="internAccountName" MaxLength="255" Placeholder="@Localizer["InternName"]" Disabled="@ControlsDisabled" />
                             </RadzenFormField>
                         </RadzenStack>
                         <RadzenStack Orientation="Orientation.Horizontal" AlignItems="AlignItems.Center" Gap="2rem" Class="admin-form-row">
@@ -121,12 +136,12 @@
                                    @onfocus="ShowInternIdTooltip" @onblur="@(() => tooltipService.Close())"></i>
                             </RadzenStack>
                             <RadzenFormField Variant="Variant.Outlined" Style="flex: 1;">
-                                <RadzenTextBox @bind-Value="internAccountSourceId" MaxLength="255" Placeholder="@Localizer["InternId"]" />
+                                <RadzenTextBox @bind-Value="internAccountSourceId" MaxLength="255" Placeholder="@Localizer["InternId"]" Disabled="@ControlsDisabled" />
                             </RadzenFormField>
                         </RadzenStack>
                         <RadzenStack Orientation="Orientation.Horizontal" Gap="0.5rem">
-                            <RadzenButton Text="@Localizer[selectedInternAccountId == 0 ? "CreateInternAccount" : "SaveInternAccount"]" Click="@SaveInternAccount" Disabled="@internAccountBusy" />
-                            <RadzenButton Text="@Localizer["DeleteInternAccount"]" ButtonStyle="ButtonStyle.Danger" Click="@DeleteInternAccount" Disabled="@(internAccountBusy || selectedInternAccountId == 0)" />
+                            <RadzenButton Text="@Localizer[selectedInternAccountId == 0 ? "CreateInternAccount" : "SaveInternAccount"]" Click="@SaveInternAccount" Disabled="@(ControlsDisabled || internAccountBusy)" />
+                            <RadzenButton Text="@Localizer["DeleteInternAccount"]" ButtonStyle="ButtonStyle.Danger" Click="@DeleteInternAccount" Disabled="@(ControlsDisabled || internAccountBusy || selectedInternAccountId == 0)" />
                         </RadzenStack>
                         @if (!string.IsNullOrWhiteSpace(internAccountMessage))
                         {
@@ -142,6 +157,7 @@
                             </RadzenStack>
                             <RadzenFormField Variant="Variant.Outlined" Style="flex: 1;">
                                 <CustomDropdown TItem="FundDisplayItem" TValue="int"
+                                                Disabled="@ControlsDisabled"
                                                 AccessibleName="@Localizer["FundraisingAccount"]"
                                                 Data="@fundsWithAddOption"
                                                 TextSelector="@(f => f.DisplayText)"
@@ -163,7 +179,7 @@
                                    @onmouseleave="@(() => tooltipService.Close())"></i>
                             </RadzenStack>
                             <RadzenFormField Variant="Variant.Outlined" Style="flex: 1;">
-                                <RadzenTextBox @bind-value="@accountNumber" Placeholder="@Localizer["AccountNumber"]" />
+                                <RadzenTextBox @bind-value="@accountNumber" Placeholder="@Localizer["AccountNumber"]" Disabled="@ControlsDisabled" />
                             </RadzenFormField>
                         </RadzenStack>
 
@@ -176,7 +192,7 @@
                                    @onmouseleave="@(() => tooltipService.Close())"></i>
                             </RadzenStack>
                             <RadzenFormField Variant="Variant.Outlined" Style="flex: 1;">
-                                <RadzenTextBox @bind-value="@newFundName" Placeholder="@Localizer["Fund"]" />
+                                <RadzenTextBox @bind-value="@newFundName" Placeholder="@Localizer["Fund"]" Disabled="@ControlsDisabled" />
                             </RadzenFormField>
                         </RadzenStack>
 
@@ -189,7 +205,7 @@
                                    @onmouseleave="@(() => tooltipService.Close())"></i>
                             </RadzenStack>
                             <RadzenFormField Variant="Variant.Outlined" Style="flex: 1;">
-                                <RadzenTextBox @bind-value="@fundClass" Placeholder="@Localizer["Class"]" />
+                                <RadzenTextBox @bind-value="@fundClass" Placeholder="@Localizer["Class"]" Disabled="@ControlsDisabled" />
                             </RadzenFormField>
                         </RadzenStack>
 
@@ -198,6 +214,7 @@
                             <RadzenText TextStyle="TextStyle.Subtitle2" Class="admin-label" Style="font-weight: bold; width: 220px;">@Localizer["Overhead"]</RadzenText>
                             <RadzenFormField Variant="Variant.Outlined" Style="flex: 1;">
                                 <RadzenNumeric TValue="decimal?"
+                                               Disabled="@ControlsDisabled"
                                                @bind-value="overheadValue"
                                                Placeholder="0"
                                                Format="n2"
@@ -209,7 +226,7 @@
                         <RadzenStack Orientation="Orientation.Horizontal" AlignItems="AlignItems.Center" Gap="2rem" Class="admin-form-row">
                             <RadzenText TextStyle="TextStyle.Subtitle2" Class="admin-label" Style="font-weight: bold; width: 220px;">@Localizer["SoftCredit"]</RadzenText>
                             <RadzenFormField Variant="Variant.Outlined" Style="flex: 1;">
-                                <RadzenTextBox @bind-value="@softCredit" Placeholder="@Localizer["SoftCredit"]" />
+                                <RadzenTextBox @bind-value="@softCredit" Placeholder="@Localizer["SoftCredit"]" Disabled="@ControlsDisabled" />
                             </RadzenFormField>
                         </RadzenStack>
 
@@ -217,7 +234,7 @@
                         <RadzenStack Orientation="Orientation.Horizontal" AlignItems="AlignItems.Center" Gap="2rem" Class="admin-form-row">
                             <RadzenText TextStyle="TextStyle.Subtitle2" Class="admin-label" Style="font-weight: bold; width: 220px;">@Localizer["BalanceAdjustment"]</RadzenText>
                             <RadzenFormField Variant="Variant.Outlined" Style="flex: 1;">
-                                <RadzenNumeric TValue="decimal?" @bind-value="@balanceAdjustment" Placeholder="0.00" Format="C" />
+                                <RadzenNumeric TValue="decimal?" @bind-value="@balanceAdjustment" Placeholder="0.00" Format="C" Disabled="@ControlsDisabled" />
                             </RadzenFormField>
                         </RadzenStack>
 
@@ -246,6 +263,7 @@
                                     <RadzenText TextStyle="TextStyle.Subtitle2" Class="admin-label" Style="font-weight: bold; width: 220px;">@Localizer["SecondaryFunds"]</RadzenText>
                                     <RadzenFormField Variant="Variant.Outlined" Style="flex: 1;">
                                         <CustomDropdown TItem="SubAccount" TValue="int"
+                                                        Disabled="@ControlsDisabled"
                                                         AccessibleName="@Localizer["SecondaryFunds"]"
                                                         Data="@filteredSubAccountsWithAdd"
                                                         TextSelector="@(sa => sa.Id == 0 ? Localizer["AddNewFund"].Value : DisplayFormatter.FormatFundDisplay(sa.SubFund))"
@@ -262,6 +280,7 @@
                                         <RadzenText TextStyle="TextStyle.Subtitle2" Class="admin-label" Style="font-weight: bold; width: 220px;">@Localizer["PrimaryAccount"]</RadzenText>
                                         <RadzenFormField Variant="Variant.Outlined" Style="flex: 1;">
                                             <CustomDropdown TItem="Account" TValue="int"
+                                                            Disabled="@ControlsDisabled"
                                                             AccessibleName="@Localizer["PrimaryAccount"]"
                                                             Data="@(allAccounts.Where(account => account.AccountKind != "Intern"))"
                                                              TextSelector="@(a => a.AccountId == 0 ? Localizer["SelectAccount"].Value : InternAccountUtility.GetAccountSelectorDisplayName(a.Fund))"
@@ -286,7 +305,7 @@
                                          @onmouseleave="@(() => tooltipService.Close())"></i>
                                   </RadzenStack>
                                  <RadzenFormField Variant="Variant.Outlined" Style="flex: 1;">
-                                    <RadzenTextBox @bind-value="subAccountNameEdit" Placeholder="@Localizer["Fund"]" />
+                                    <RadzenTextBox @bind-value="subAccountNameEdit" Placeholder="@Localizer["Fund"]" Disabled="@ControlsDisabled" />
                                  </RadzenFormField>
                              </RadzenStack>
 
@@ -296,6 +315,7 @@
                                  <RadzenFormField Variant="Variant.Outlined" Style="flex: 1;">
                                      <div style="width:100%;">
                                          <CustomDropdown TItem="string" TValue="string"
+                                                         Disabled="@ControlsDisabled"
                                                          AccessibleName="@Localizer["Type"]"
                                                          Data="@subFundKinds"
                                                          TextSelector="@(s => s)"
@@ -308,9 +328,9 @@
 
                              <!-- Add New Sub Account Button -->
                              <RadzenStack Orientation="Orientation.Horizontal" Gap="1rem" Class="admin-fund-actions">
-                                 <RadzenButton Text="@Localizer["AddNewFund"]" ButtonStyle="ButtonStyle.Primary" Click="@(async () => await AddNewFund())" />
-                                  <RadzenButton Text="@Localizer["SaveChanges"]" ButtonStyle="ButtonStyle.Primary" Click="@(async () => await UpdateSubAccountAsync())" Disabled="@IsAddNewSubAccountSelected" />
-                                 <RadzenButton Text="@Localizer["DeleteFund"]" ButtonStyle="ButtonStyle.Danger" Click="@(async () => await DeleteSubAccountAsync())" Disabled="@IsAddNewSubAccountSelected" />
+                                 <RadzenButton Text="@Localizer["AddNewFund"]" ButtonStyle="ButtonStyle.Primary" Click="@(async () => await AddNewFund())" Disabled="@ControlsDisabled" />
+                                  <RadzenButton Text="@Localizer["SaveChanges"]" ButtonStyle="ButtonStyle.Primary" Click="@(async () => await UpdateSubAccountAsync())" Disabled="@(ControlsDisabled || IsAddNewSubAccountSelected)" />
+                                 <RadzenButton Text="@Localizer["DeleteFund"]" ButtonStyle="ButtonStyle.Danger" Click="@(async () => await DeleteSubAccountAsync())" Disabled="@(ControlsDisabled || IsAddNewSubAccountSelected)" />
                              </RadzenStack>
                          </RadzenStack>
                      }
@@ -353,21 +373,21 @@
                         ButtonStyle="ButtonStyle.Primary" 
                         Class="admin-action-btn"
                         Click="@(async () => await AddNewFund())" 
-                        Disabled="@(!IsAddNewAccountSelected)" />
+                        Disabled="@(ControlsDisabled || !IsAddNewAccountSelected)" />
 
                     <RadzenButton 
                         Text="@Localizer["SaveChanges"]" 
                         ButtonStyle="ButtonStyle.Primary" 
                         Class="admin-action-btn"
                         Click="UpdateFund" 
-                        Disabled="@(string.IsNullOrEmpty(selectedFund) || IsAddNewAccountSelected)" />
+                        Disabled="@(ControlsDisabled || string.IsNullOrEmpty(selectedFund) || IsAddNewAccountSelected)" />
                         
                     <RadzenButton 
                         Text="@Localizer["DeleteAccount"]" 
                         ButtonStyle="ButtonStyle.Danger" 
                         Class="admin-action-btn"
                         Click="@(async () => await ConfirmDeleteFund(selectedFundAccountId))"
-                        Disabled="@(string.IsNullOrEmpty(selectedFund) || IsAddNewAccountSelected)" />
+                        Disabled="@(ControlsDisabled || string.IsNullOrEmpty(selectedFund) || IsAddNewAccountSelected)" />
                 </div>
             }
         </RadzenCard>
@@ -453,6 +473,7 @@
                             <RadzenText TextStyle="TextStyle.Subtitle2" Style="font-weight: bold; margin:0;">@Localizer["Name"]</RadzenText>
                             <div style="width:100%;">
                                 <CustomDropdown TItem="Cya2.Application.DTOs.AdminUserDto" TValue="int"
+                                                Disabled="@ControlsDisabled"
                                                 AccessibleName="@Localizer["Name"]"
                                                 Data="@staffWithAddOption"
                                                 TextSelector="@(u => u.Name)"
@@ -461,7 +482,7 @@
                                                 ValueChanged="@(async (int val) => await staffSelectionById(val))"
                                                 Placeholder="@Localizer["SelectUser"]" />
                             </div>
-                            <RadzenTextBox @bind-value="@newName" Placeholder="@Localizer["EnterUpdateName"]" />
+                            <RadzenTextBox @bind-value="@newName" Placeholder="@Localizer["EnterUpdateName"]" Disabled="@ControlsDisabled" />
                         </RadzenStack>
                     </div>
                 </RadzenStack>
@@ -475,7 +496,7 @@
                                 <RadzenText TextStyle="TextStyle.Body1" Style="margin:0;">@(string.IsNullOrEmpty(selectedStaffEmail) ? @Localizer["NoUserSelected"] : selectedStaffEmail)</RadzenText>
                             </div>
                             <div style="display:flex; align-items:center; gap:0.35rem; min-width:0;">
-                                <RadzenTextBox @bind-value="@newEmail" Placeholder="@Localizer["EnterUpdateEmail"]" aria-label="@Localizer["EnterUpdateEmail"]" Style="min-width:0; width:100%;" />
+                                <RadzenTextBox @bind-value="@newEmail" Placeholder="@Localizer["EnterUpdateEmail"]" aria-label="@Localizer["EnterUpdateEmail"]" Style="min-width:0; width:100%;" Disabled="@ControlsDisabled" />
                                 <span style="white-space:nowrap;">@Cya2.Application.Services.UserManagementService.OrganizationEmailDomain</span>
                             </div>
                         </RadzenStack>
@@ -491,7 +512,7 @@
                                 <RadzenText TextStyle="TextStyle.Body1" Style="margin:0;">@(string.IsNullOrEmpty(selectedStaffAuthLevel) ? @Localizer["NoUserSelected"] : selectedStaffAuthLevel)</RadzenText>
                             </div>
                             <div style="width:100%;">
-                                <CustomDropdown @key="selectedStaffId" TItem="string" TValue="string" Data="@authLevels" TextSelector="@(s => s)" ValueSelector="@(s => s)" Value="@newAuthLevel" ValueChanged="@(async (string v) => newAuthLevel = v)" Placeholder="@Localizer["SelectAuthLevel"]" AccessibleName="@Localizer["AuthLevel"]" />
+                                <CustomDropdown @key="selectedStaffId" TItem="string" TValue="string" Data="@authLevels" TextSelector="@(s => s)" ValueSelector="@(s => s)" Value="@newAuthLevel" ValueChanged="@(async (string v) => newAuthLevel = v)" Placeholder="@Localizer["SelectAuthLevel"]" AccessibleName="@Localizer["AuthLevel"]" Disabled="@ControlsDisabled" />
                             </div>
                         </RadzenStack>
                     </div>
@@ -503,10 +524,10 @@
                         <RadzenStack Orientation="Orientation.Vertical" Gap="0.75rem">
                             <RadzenText TextStyle="TextStyle.Subtitle2" Style="font-weight: bold; margin:0;">@Localizer["FundAccess"]</RadzenText>
                             <div style="width:100%;">
-                                <CustomDropdown TItem="Account" TValue="int" Data="@accountsOptions" TextSelector="@(a => a.AccountId == 0 ? Localizer["GrantFundAccess"].Value : InternAccountUtility.GetAccountSelectorDisplayName(a))" ValueSelector="@(a => a.AccountId)" Value="@accountToAddId" ValueChanged="@(async (int v) => accountToAddId = v)" Placeholder="@Localizer["GrantFundAccess"]" AccessibleName="@Localizer["GrantFundAccess"]" Searchable="true" SearchPlaceholder="@Localizer["Search"]" />
+                                <CustomDropdown TItem="Account" TValue="int" Data="@accountsOptions" TextSelector="@(a => a.AccountId == 0 ? Localizer["GrantFundAccess"].Value : InternAccountUtility.GetAccountSelectorDisplayName(a))" ValueSelector="@(a => a.AccountId)" Value="@accountToAddId" ValueChanged="@(async (int v) => accountToAddId = v)" Placeholder="@Localizer["GrantFundAccess"]" AccessibleName="@Localizer["GrantFundAccess"]" Searchable="true" SearchPlaceholder="@Localizer["Search"]" Disabled="@ControlsDisabled" />
                             </div>
                             <div style="width:100%;">
-                                <CustomDropdown TItem="Account" TValue="int" Data="@userAccounts" TextSelector="@(a => a.AccountId == 0 ? Localizer["RemoveFundAccess"].Value : InternAccountUtility.GetAccountSelectorDisplayName(a))" ValueSelector="@(a => a.AccountId)" Value="@selectedLinkedAccountId" ValueChanged="@(async (int v) => selectedLinkedAccountId = v)" Placeholder="@Localizer["RemoveFundAccess"]" AccessibleName="@Localizer["RemoveFundAccess"]" Searchable="true" SearchPlaceholder="@Localizer["Search"]" />
+                                <CustomDropdown TItem="Account" TValue="int" Data="@userAccounts" TextSelector="@(a => a.AccountId == 0 ? Localizer["RemoveFundAccess"].Value : InternAccountUtility.GetAccountSelectorDisplayName(a))" ValueSelector="@(a => a.AccountId)" Value="@selectedLinkedAccountId" ValueChanged="@(async (int v) => selectedLinkedAccountId = v)" Placeholder="@Localizer["RemoveFundAccess"]" AccessibleName="@Localizer["RemoveFundAccess"]" Searchable="true" SearchPlaceholder="@Localizer["Search"]" Disabled="@ControlsDisabled" />
                             </div>
                         </RadzenStack>
                     </div>
@@ -554,21 +575,21 @@
                     ButtonStyle="ButtonStyle.Primary" 
                     Class="admin-action-btn"
                     Click="@(async () => await AddNewStaffMember())" 
-                    Disabled="@(!IsAddNewSelected)" />
+                    Disabled="@(ControlsDisabled || !IsAddNewSelected)" />
 
                 <RadzenButton 
                     Text="@Localizer["SaveChanges"]" 
                     ButtonStyle="ButtonStyle.Primary" 
                     Class="admin-action-btn"
                     Click="UpdateStaffMember" 
-                    Disabled="@(string.IsNullOrEmpty(staffMember) || IsAddNewSelected)" />
+                    Disabled="@(ControlsDisabled || string.IsNullOrEmpty(staffMember) || IsAddNewSelected)" />
                     
                 <RadzenButton 
                     Text="@Localizer["DeleteUser"]" 
                     ButtonStyle="ButtonStyle.Danger" 
                     Class="admin-action-btn"
                     Click="@(async () => await ConfirmDelete(staffMember ?? string.Empty))"
-                    Disabled="@(string.IsNullOrEmpty(staffMember) || IsAddNewSelected)" />
+                    Disabled="@(ControlsDisabled || string.IsNullOrEmpty(staffMember) || IsAddNewSelected)" />
             </div>
         </RadzenCard>
     </div>
@@ -734,7 +755,12 @@
             .Concat(filteredSubAccounts);
 
         private bool showAdminToolbarButtons = false;
-         private bool adminInitializationStarted;
+        private bool isAdminInitializing;
+        private bool adminDataInitialized;
+        private bool adminInitializationFailed;
+        private bool ControlsDisabled => !RendererInfo.IsInteractive || !adminDataInitialized || isAdminInitializing;
+        private PersistingComponentStateSubscription persistenceSubscription;
+        private AdminPrerenderState? initialState;
          private string? resolvedAdminUserId;
 
         // Sub-account properties
@@ -752,39 +778,15 @@
 
         protected override async Task OnInitializedAsync()
         {
-            try
-            {
-                var authState = await AuthStateProvider.GetAuthenticationStateAsync();
-                var user = authState.User;
-
-                var resolvedUserIdForAuthorization = UserIdResolver.ResolveUserId(user, SessionUserStateService.CurrentUserId);
-                var authorization = await UserAuthorizationService.ValidateUserAsync(resolvedUserIdForAuthorization);
-                if (!authorization.IsAuthorized || !authorization.IsAdmin)
-                {
-                    Navigation.NavigateTo("/logout?returnUrl=/not-authorized", true);
-                    return;
-                }
-
-                // Ensure session state is keyed to a consistent resolved user id
-                var resolvedUserId = UserIdResolver.ResolveUserId(user, SessionUserStateService.CurrentUserId);
-                resolvedAdminUserId = resolvedUserId;
-                SessionUserStateService.ResetForUser(resolvedUserId);
-
-                await base.OnInitializedAsync();
-            }
-            catch (Exception ex)
-            {
-                errorMessage = Localizer["SafeOperationError"];
-                _logger.LogError("Error initializing admin page. ExceptionType={ExceptionType}", ex.GetType().Name);
-            }
+            await InitializeAdminDataAsync();
+            persistenceSubscription = PersistentState.RegisterOnPersisting(PersistInitialStateAsync, InteractiveServer);
         }
 
-        protected override Task OnAfterRenderAsync(bool firstRender)
+        private Task PersistInitialStateAsync()
         {
-            if (firstRender && !adminInitializationStarted)
+            if (adminDataInitialized && initialState is not null && initialState.DataVersion == CacheInvalidationVersion.Current)
             {
-                adminInitializationStarted = true;
-                _ = InitializeAdminDataAsync();
+                PersistentState.PersistAsJson(AdminPrerenderState.Key, initialState);
             }
 
             return Task.CompletedTask;
@@ -792,16 +794,60 @@
 
         private async Task InitializeAdminDataAsync()
         {
+            if (isAdminInitializing || adminDataInitialized) return;
+            isAdminInitializing = true;
+            adminInitializationFailed = false;
+            initialState = null;
+            var dataVersion = CacheInvalidationVersion.Current;
             try
             {
-                _logger.LogInformation("Admin post-render initialization started.");
+                var authState = await AuthStateProvider.GetAuthenticationStateAsync();
+                var user = authState.User;
 
-                await Task.WhenAll(
-                    LoadAllAccounts(),
-                    LoadAllStaff(),
-                    LoadSubAccounts(null)
-                );
+                if (user.Identity?.IsAuthenticated != true || !user.IsInRole("Admin"))
+                {
+                    Navigation.NavigateTo("/logout?returnUrl=/not-authorized", true);
+                    return;
+                }
 
+                var resolvedUserId = UserIdResolver.ResolveUserId(user, SessionUserStateService.CurrentUserId);
+                var authorization = await UserAuthorizationService.ValidateUserAsync(resolvedUserId);
+                if (!authorization.IsAuthorized || !authorization.IsAdmin)
+                {
+                    Navigation.NavigateTo("/logout?returnUrl=/not-authorized", true);
+                    return;
+                }
+
+                resolvedAdminUserId = resolvedUserId;
+                SessionUserStateService.ResetForUser(resolvedUserId);
+
+                if (PersistentState.TryTakeFromJson<AdminPrerenderState>(AdminPrerenderState.Key, out var savedState)
+                    && savedState is not null
+                    && savedState.Matches(resolvedUserId, authorization.UserId, CacheInvalidationVersion.Current))
+                {
+                    initialState = savedState;
+                }
+                else
+                {
+                    var accountsTask = AdminPreloadService.GetAccountsAsync();
+                    var staffTask = AdminPreloadService.GetStaffAsync();
+                    var subAccountsTask = AdminPreloadService.GetSubAccountsAsync();
+                    await Task.WhenAll(accountsTask, staffTask, subAccountsTask);
+                    initialState = new AdminPrerenderState
+                    {
+                        UserId = resolvedUserId,
+                        AuthorizedUserId = authorization.UserId,
+                        DataVersion = dataVersion,
+                        Accounts = (await accountsTask).ToList(),
+                        Staff = (await staffTask).ToList(),
+                        SubAccounts = (await subAccountsTask).ToList()
+                    };
+                }
+
+                allAccounts = initialState.Accounts;
+                staff = initialState.Staff;
+                subAccounts = initialState.SubAccounts;
+                RefreshFilteredSubAccounts();
                 RefreshAccountsOptions();
 
                 // Set allFunds to the same data as allAccounts since funds are stored in the Accounts table
@@ -819,16 +865,22 @@
                 accountToAddId = 0;
                 selectedLinkedAccountId = 0;
 
-                await InvokeAsync(StateHasChanged);
-                _logger.LogInformation("Admin control data loaded and rendered.");
+                adminDataInitialized = true;
+                _logger.LogInformation("Admin control data initialized.");
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not NavigationException)
             {
+                adminInitializationFailed = true;
                 errorMessage = Localizer["SafeOperationError"];
                 _logger.LogError("Error initializing admin data. ExceptionType={ExceptionType}", ex.GetType().Name);
-                await InvokeAsync(StateHasChanged);
+            }
+            finally
+            {
+                isAdminInitializing = false;
             }
         }
+
+        public void Dispose() => persistenceSubscription.Dispose();
 
         private async Task<List<int>> GetUserOwnedAccountIdsAsync(int userId)
         {

@@ -2,12 +2,57 @@ using Cya2.Application.Services;
 using Cya2.Core.Entities;
 using Cya2.Core.Interfaces;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Logging;
 using Xunit;
 
 namespace Cya2.Application.Tests;
 
 public sealed class UserAuthorizationServiceTests
 {
+    [Fact]
+    public async Task AuthorizationTimings_ReportPhasesWithoutUserOrAccountValues()
+    {
+        var user = new User { Id = 7, Email = "sensitive-identity@example.test", Name = "Sensitive Profile", AuthLevel = "User" };
+        var access = new FakeAccountAccessRepository(new()) { Accounts = [new Account { AccountId = 12, Fund = "Sensitive Fund" }] };
+        var logger = new RecordingLogger();
+        var service = new UserAuthorizationService(new FakeUserRepository(user), access, logger);
+
+        Assert.True((await service.ValidateAccountAccessAsync(user.Email, "Sensitive Fund")).IsAuthorized);
+
+        Assert.Contains(logger.Messages, message => message.Contains("operation=Authorization.AccountSelection", StringComparison.Ordinal));
+        Assert.Contains(logger.Messages, message => message.Contains("phase=by-email-query-response", StringComparison.Ordinal));
+        Assert.Contains(logger.Messages, message => message.Contains("phase=membership-query-response", StringComparison.Ordinal));
+        Assert.All(logger.Messages, message =>
+        {
+            Assert.DoesNotContain(user.Email, message);
+            Assert.DoesNotContain(user.Name, message);
+            Assert.DoesNotContain("Sensitive Fund", message);
+        });
+        Assert.NotEmpty(logger.Timings);
+        Assert.All(logger.Timings, timing =>
+        {
+            Assert.True(timing.PhaseMs >= 0);
+            Assert.True(timing.ElapsedMs >= timing.PhaseMs);
+        });
+    }
+
+    [Fact]
+    public async Task AuthorizationTimings_RecordFailedQueryDurationAndPreserveTheException()
+    {
+        var pending = new TaskCompletionSource<User?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var logger = new RecordingLogger();
+        var service = new UserAuthorizationService(new FakeUserRepository(null) { Pending = pending }, new FakeAccountAccessRepository(new()), logger);
+        var validation = service.ValidateUserAsync("7");
+        Assert.DoesNotContain(logger.Messages, message => message.Contains("phase=by-id-query-response", StringComparison.Ordinal));
+        var failure = new TimeoutException("Sensitive diagnostic detail");
+        pending.SetException(failure);
+
+        Assert.Same(failure, await Assert.ThrowsAsync<TimeoutException>(() => validation));
+        Assert.Contains(logger.Messages, message => message.Contains("phase=query-failed", StringComparison.Ordinal));
+        Assert.Contains(logger.Messages, message => message.Contains("ExceptionType=TimeoutException", StringComparison.Ordinal));
+        Assert.DoesNotContain(logger.Messages, message => message.Contains("Sensitive diagnostic detail", StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task ValidateUserAsync_RejectsDeletedUser()
     {
@@ -111,8 +156,9 @@ public sealed class UserAuthorizationServiceTests
     private sealed class FakeUserRepository : IUserRepository
     {
         private readonly User? _user;
+        public TaskCompletionSource<User?>? Pending { get; set; }
         public FakeUserRepository(User? user) => _user = user;
-        public Task<User?> GetByIdAsync(int id) => Task.FromResult(_user?.Id == id ? _user : null);
+        public Task<User?> GetByIdAsync(int id) => Pending?.Task ?? Task.FromResult(_user?.Id == id ? _user : null);
         public Task<User?> GetByEmailAsync(string email) => Task.FromResult(_user?.Email.Equals(email, StringComparison.OrdinalIgnoreCase) == true ? _user : null);
         public Task<User?> GetByExternalIdAsync(string externalId) => Task.FromResult(_user?.GoogleId == externalId ? _user : null);
         public Task<List<User>> GetActiveUsersAsync() => Task.FromResult(_user is null ? new List<User>() : new List<User> { _user });
@@ -139,5 +185,24 @@ public sealed class UserAuthorizationServiceTests
         public Task<bool> RevokeAllAccessAsync(int userId) => Task.FromResult(true);
         public Task<int> GetUserAccountCountAsync(int userId) => Task.FromResult(0);
         public Task<bool> SetUserDefaultAccountAsync(int userId, int? accountId) => Task.FromResult(true);
+    }
+
+    private sealed class RecordingLogger : ILogger<UserAuthorizationService>
+    {
+        public List<string> Messages { get; } = [];
+        public List<(double PhaseMs, double ElapsedMs)> Timings { get; } = [];
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            Messages.Add(formatter(state, exception));
+            if (state is IEnumerable<KeyValuePair<string, object?>> values)
+            {
+                var fields = values.ToDictionary(value => value.Key, value => value.Value);
+                if (fields.TryGetValue("PhaseMs", out var phase) && phase is double phaseMs
+                    && fields.TryGetValue("ElapsedMs", out var elapsed) && elapsed is double elapsedMs)
+                    Timings.Add((phaseMs, elapsedMs));
+            }
+        }
     }
 }

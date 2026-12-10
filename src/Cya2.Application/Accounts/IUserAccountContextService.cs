@@ -7,6 +7,12 @@ public interface IUserAccountContextService
     void Invalidate(string userId);
 }
 
+public interface ICachedUserAccountContextService
+{
+    /// <summary>Reads existing context only, using a fresh authorization result supplied by the caller.</summary>
+    bool TryGetContext(string userId, UserAuthorizationResult authorization, out UserAccountContext context);
+}
+
 public sealed class UserAccountContext
 {
     public int UserId { get; set; }
