@@ -7,7 +7,8 @@ public sealed class ReportingResponseTimingMiddleware(RequestDelegate next, ILog
     public async Task InvokeAsync(HttpContext context)
     {
         if (context.Request.Path.Equals("/donations", StringComparison.OrdinalIgnoreCase)
-            || context.Request.Path.Equals("/expenses", StringComparison.OrdinalIgnoreCase))
+            || context.Request.Path.Equals("/expenses", StringComparison.OrdinalIgnoreCase)
+            || context.Request.Path.Equals("/donors", StringComparison.OrdinalIgnoreCase))
         {
             var started = Stopwatch.GetTimestamp();
             var path = context.Request.Path.Value;

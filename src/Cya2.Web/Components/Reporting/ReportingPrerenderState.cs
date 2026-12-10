@@ -48,7 +48,8 @@ public sealed class ReportingPrerenderState<TData> where TData : class
 
     public static async Task<TData?> TryRestoreAsync(PersistentComponentState persistence, string key,
         IUserAuthorizationService authorization, ICacheInvalidationVersion versions, IUserOverflowWarmupService overflowWarmup, ILogger logger, string userId,
-        string requestedAccount, string subAccount, DateRangeStateDto range, ReportingPrerenderState<TData>? pendingState = null)
+        string requestedAccount, string subAccount, DateRangeStateDto range, ReportingPrerenderState<TData>? pendingState = null,
+        bool warmOverflow = true)
     {
         using var timing = new LoadTiming(logger, "Reporting.Handoff");
         var saved = pendingState;
@@ -79,8 +80,11 @@ public sealed class ReportingPrerenderState<TData> where TData : class
             return null;
         }
 
-        await overflowWarmup.WarmAsync(warmupAccount, userId, new(saved.StartDate, saved.EndDate));
-        timing.Mark(saved.DataVersion == versions.Current ? "prefetch-completed-state-reused" : "prefetch-completed-state-stale");
+        if (warmOverflow)
+            await overflowWarmup.WarmAsync(warmupAccount, userId, new(saved.StartDate, saved.EndDate));
+        timing.Mark(warmOverflow
+            ? saved.DataVersion == versions.Current ? "prefetch-completed-state-reused" : "prefetch-completed-state-stale"
+            : saved.DataVersion == versions.Current ? "state-reused" : "state-stale");
         return saved.DataVersion == versions.Current ? saved.Data : null;
     }
 }

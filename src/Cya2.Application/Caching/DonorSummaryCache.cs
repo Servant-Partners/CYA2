@@ -19,7 +19,7 @@ public sealed class DonorSummaryCache : IDonorSummaryCache
             if (_entries.TryGetValue(key, out var cached))
             {
                 Touch(key);
-                data = cached.ToList();
+                data = cached.Select(Clone).ToList();
                 return true;
             }
         }
@@ -34,7 +34,7 @@ public sealed class DonorSummaryCache : IDonorSummaryCache
         var key = NormalizeKey(scope, startDate, endDate, donationsGeneration, donorContactsGeneration, authorizationGeneration);
         lock (_sync)
         {
-            _entries[key] = data.ToList();
+            _entries[key] = data.Select(Clone).ToList();
             Touch(key);
             EvictIfNeeded();
         }
@@ -69,6 +69,17 @@ public sealed class DonorSummaryCache : IDonorSummaryCache
 
     private static SummaryKey NormalizeKey(string scope, DateTime startDate, DateTime endDate, long donationsGeneration, long donorContactsGeneration, long authorizationGeneration)
         => new(scope?.Trim() ?? string.Empty, startDate.Date, endDate.Date, donationsGeneration, donorContactsGeneration, authorizationGeneration);
+
+    private static DonorSummaryDto Clone(DonorSummaryDto row) => new()
+    {
+        DonorId = row.DonorId, SelectionLabel = row.SelectionLabel, Name = row.Name,
+        SourceSummary = row.SourceSummary, Total = row.Total, PaymentMethod = row.PaymentMethod,
+        Email = row.Email, PhoneMobile = row.PhoneMobile, PhoneFixed = row.PhoneFixed,
+        PhoneSummary = row.PhoneSummary, AddressSummary = row.AddressSummary, City = row.City,
+        State = row.State, PostalCode = row.PostalCode, Country = row.Country,
+        DisplayName = row.DisplayName, DisplayAddress = row.DisplayAddress, FrequencyLabel = row.FrequencyLabel,
+        Frequency = row.Frequency, HasMissingGiftAlert = row.HasMissingGiftAlert, MissingMonths = row.MissingMonths.ToList()
+    };
 
     private readonly record struct SummaryKey(string Scope, DateTime StartDate, DateTime EndDate, long DonationsGeneration, long DonorContactsGeneration, long AuthorizationGeneration);
 }
