@@ -251,7 +251,7 @@ public sealed class ReportingLoadErrorTests
     private sealed class Fixture : IAsyncDisposable
     {
         private readonly ServiceProvider provider;
-        private readonly StaticHtmlRenderer renderer;
+        private readonly TestRenderer renderer;
         private ComponentBase? component;
         private readonly CultureInfo previousCulture = CultureInfo.CurrentCulture;
         private readonly CultureInfo previousUiCulture = CultureInfo.CurrentUICulture;
@@ -289,6 +289,9 @@ public sealed class ReportingLoadErrorTests
             services.AddSingleton<UserSessionHydrationService>();
             services.AddSingleton<PageLoadCorrelationContext>();
             services.AddSingleton<IHomeAuthorizationService>(Authorization);
+            services.AddSingleton<IUserAuthorizationService>(Authorization);
+            services.AddSingleton<ICachedDonorPageService, UnusedCachedDonors>();
+            services.AddSingleton<IUserOverflowWarmupService, UnusedOverflow>();
             services.AddSingleton<IFinancialDashboardService>(Dashboard);
             services.AddSingleton<IUserAccountContextService>(Context);
             services.AddSingleton<IAccountSelectionCoordinator>(Coordinator);
@@ -297,12 +300,13 @@ public sealed class ReportingLoadErrorTests
             provider = services.BuildServiceProvider();
             Session.CurrentUserId = "1";
             Session.SelectedAccountFund = "A";
-            renderer = new StaticHtmlRenderer(provider, provider.GetRequiredService<ILoggerFactory>());
+            renderer = new TestRenderer(provider, provider.GetRequiredService<ILoggerFactory>());
         }
 
         private ComponentBase Component => component ?? throw new InvalidOperationException("Render a page first.");
         public async Task RenderAsync<T>() where T : ComponentBase, new()
         {
+            renderer.Interactive = typeof(T) == typeof(Donors);
             component = new T();
             foreach (var property in typeof(T).GetProperties(BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)
                          .Where(property => property.IsDefined(typeof(InjectAttribute), true)))
@@ -399,11 +403,30 @@ public sealed class ReportingLoadErrorTests
         public bool Fail { get; set; }
         public Task SelectAsync(UserAccountContextAccount account, string userId, bool isAdminOrViewer, bool persistSelection, DateRange? donorSummaryRange = null) => Fail ? Task.FromException(Failure()) : Task.CompletedTask;
     }
-    private sealed class Authorization : IHomeAuthorizationService
+    private sealed class Authorization : IHomeAuthorizationService, IUserAuthorizationService
     {
         public bool Deny { get; set; }
+        public Task<UserAuthorizationResult> ValidateAccountAccessAsync(string userIdentifier, int accountId)
+            => Task.FromResult(new UserAuthorizationResult(!Deny, true, false, false, 1, string.Empty));
+        public Task<UserAuthorizationResult> ValidateUserAsync(string userIdentifier) => throw new NotSupportedException();
+        public Task<UserAuthorizationResult> ValidateAccountAccessAsync(string userIdentifier, string accountFund) => throw new NotSupportedException();
         public Task<HomeAuthorizationResult> AuthorizeAsync(string userIdentifier, string? preferredFund, CancellationToken cancellationToken = default) => Task.FromResult(new HomeAuthorizationResult(
             !Deny, false, 1, new UserAccountContext(), Deny ? null : new UserAccountContextAccount { AccountId = preferredFund == "B" ? 2 : 1, Fund = preferredFund ?? "A" }, "", IsRequestedAccountAccessDenied: Deny));
+    }
+    private sealed class TestRenderer(IServiceProvider services, ILoggerFactory loggerFactory) : StaticHtmlRenderer(services, loggerFactory)
+    {
+        public bool Interactive { get; set; }
+        protected override RendererInfo RendererInfo => new("LoadErrorTest", Interactive);
+    }
+    private sealed class UnusedCachedDonors : ICachedDonorPageService
+    {
+        public Task<DonorPageDataDto?> TryGetAsync(string requestedAccount, string selectedSubAccount, DateRange? range, string userId)
+            => throw new InvalidOperationException("Interactive error tests must use the normal donor read.");
+    }
+    private sealed class UnusedOverflow : IUserOverflowWarmupService
+    {
+        public Task WarmAsync(UserAccountContextAccount account, string userId, DateRange range, CancellationToken cancellationToken = default)
+            => throw new InvalidOperationException("Donors must not start paired accounting prefetch.");
     }
     private sealed class EmptyWarmup : IAccountSnapshotWarmupService
     {

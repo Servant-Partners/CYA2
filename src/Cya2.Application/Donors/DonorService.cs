@@ -65,62 +65,13 @@ namespace Cya2.Application.Services
             DateRange? dateRange,
             string userId = "")
         {
-            if (!string.IsNullOrWhiteSpace(account.InternName))
-            {
-                if (!string.Equals(selectedSubAccount, "Primary", StringComparison.OrdinalIgnoreCase) &&
-                    !string.Equals(selectedSubAccount, "All", StringComparison.OrdinalIgnoreCase))
-                {
-                    return new List<DonorSummaryDto>();
-                }
-
-                var internFunds = new[] { InternAccountUtility.BuildInternFund(account.InternName) };
-                return dateRange is null
-                    ? await GetAllDonorSummariesAsync(internFunds)
-                    : await GetDonorSummariesForAccountFactsAsync(account, internFunds, dateRange, userId);
-            }
-
-            var subAccounts = await GetSubAccountsForAccountAsync(account.AccountId);
-            var separateFunds = subAccounts
-                .Where(subAccount => subAccount.IsSeparate())
-                .Select(subAccount => subAccount.SubFund)
-                .Where(fund => !string.IsNullOrWhiteSpace(fund))
-                .ToList();
-            var primaryFunds = new[] { account.Fund }.Concat(subAccounts
-                .Where(subAccount => subAccount.IsMerged())
-                .Select(subAccount => subAccount.SubFund));
-
-            if (string.Equals(selectedSubAccount, "Primary", StringComparison.OrdinalIgnoreCase))
-            {
-                return dateRange is null
-                    ? await GetAllDonorSummariesAsync(primaryFunds)
-                    : await GetDonorSummariesForAccountFactsAsync(account, primaryFunds, dateRange!, userId);
-            }
-
-            if (string.Equals(selectedSubAccount, "All", StringComparison.OrdinalIgnoreCase))
-            {
-                var funds = primaryFunds.Concat(separateFunds);
-                return dateRange is null
-                    ? await GetAllDonorSummariesAsync(funds)
-                    : await GetDonorSummariesForAccountFactsAsync(account, funds, dateRange!, userId);
-            }
-
-            if (selectedSubAccount.StartsWith("Sub_", StringComparison.OrdinalIgnoreCase) &&
-                int.TryParse(selectedSubAccount[4..], out var subAccountId))
-            {
-                var selectedFund = subAccounts
-                    .Where(subAccount => subAccount.IsSeparate() && subAccount.Id == subAccountId)
-                    .Select(subAccount => subAccount.SubFund)
-                    .FirstOrDefault();
-
-                if (!string.IsNullOrWhiteSpace(selectedFund))
-                {
-                    return dateRange is null
-                        ? await GetAllDonorSummariesAsync(new[] { selectedFund })
-                        : await GetDonorSummariesForAccountFactsAsync(account, new[] { selectedFund }, dateRange!, userId);
-                }
-            }
-
-            return new List<DonorSummaryDto>();
+            var subAccounts = string.IsNullOrWhiteSpace(account.InternName)
+                ? await GetSubAccountsForAccountAsync(account.AccountId) : new List<SubAccount>();
+            var funds = DonorSelectionScope.ResolveFunds(account, subAccounts, selectedSubAccount);
+            if (funds.Count == 0) return [];
+            return dateRange is null
+                ? await GetAllDonorSummariesAsync(funds, DonorSelectionScope.AccountSignature(account, funds))
+                : await GetDonorSummariesForAccountFactsAsync(account, funds, dateRange, userId);
         }
 
         public async Task<List<DonorSummaryDto>> GetMissingGiftDonorsAsync(AccountOptionDto account, DateRange dateRange)
@@ -346,7 +297,7 @@ namespace Cya2.Application.Services
                 funds = NormalizeFunds(funds.Concat(accountFacts.SubAccounts.Select(subAccount => subAccount.SubFund)));
             }
 
-            var signature = $"account:{account.AccountId}|intern:{account.InternName?.Length ?? 0}:{account.InternName}|{BuildFundsSignature(funds)}";
+            var signature = DonorSelectionScope.AccountSignature(account, funds);
             if (_donorSummaryCache.TryGet(signature, dateRange.StartDate, dateRange.EndDate, CurrentDonationsGeneration, CurrentDonorContactsGeneration, CurrentAuthorizationGeneration, out var cached))
             {
                 return cached;
@@ -384,13 +335,16 @@ namespace Cya2.Application.Services
         }
 
 
-        public async Task<List<DonorSummaryDto>> GetAllDonorSummariesAsync(IEnumerable<string> fundNames)
+        public Task<List<DonorSummaryDto>> GetAllDonorSummariesAsync(IEnumerable<string> fundNames)
+            => GetAllDonorSummariesAsync(fundNames, null);
+
+        private async Task<List<DonorSummaryDto>> GetAllDonorSummariesAsync(IEnumerable<string> fundNames, string? accountScope)
         {
         // var sw = Stopwatch.StartNew();
             var funds = NormalizeFunds(fundNames);
             if (!funds.Any()) return new List<DonorSummaryDto>();
 
-        var signature = BuildFundsSignature(funds);
+        var signature = accountScope ?? BuildFundsSignature(funds);
         var allDatesStart = DateTime.MinValue.Date;
         var allDatesEnd = DateTime.MaxValue.Date;
         if (_donorSummaryCache.TryGet(signature, allDatesStart, allDatesEnd, CurrentDonationsGeneration, CurrentDonorContactsGeneration, CurrentAuthorizationGeneration, out var cached))
@@ -578,13 +532,7 @@ namespace Cya2.Application.Services
         public string? GetLastQuery() => _lastQuery;
 
         private static List<string> NormalizeFunds(IEnumerable<string> fundNames)
-        {
-            return (fundNames ?? Enumerable.Empty<string>())
-                .Where(f => !string.IsNullOrWhiteSpace(f))
-                .Select(f => f.Trim())
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .ToList()!;
-        }
+            => DonorSelectionScope.NormalizeFunds(fundNames ?? Enumerable.Empty<string>());
 
         private static bool TryGetSingleInternFund(IReadOnlyCollection<string> funds, out string internFund)
         {
@@ -633,9 +581,7 @@ namespace Cya2.Application.Services
         }
 
         private static string BuildFundsSignature(IEnumerable<string> funds)
-        {
-            return "funds|" + string.Join("||", funds.OrderBy(f => f, StringComparer.OrdinalIgnoreCase));
-        }
+            => DonorSelectionScope.BuildFundsSignature(funds);
 
         private static List<DonationRecord> DeduplicateDonations(List<DonationRecord> donations)
         {

@@ -11,11 +11,17 @@
 @using Cya2.Application.DTOs
 @using Cya2.Core.Enums
 @using System.Security.Claims
+@using cya2.Components.Reporting
+@using static Microsoft.AspNetCore.Components.Web.RenderMode
 @inject AuthenticationStateProvider AuthStateProvider
 @inject ISessionUserStateService SessionUserStateService
 @inject IDateRangeStateService DateRangeStateService
-@rendermode @(new InteractiveServerRenderMode(prerender: false))
-@attribute [StreamRendering]
+@rendermode InteractiveServer
+@inherits ReportingPageBase<DonorPageDataDto>
+@inject ICachedDonorPageService CachedDonorPageService
+@inject ICacheInvalidationVersion CacheVersions
+@inject IUserAuthorizationService AuthorizationService
+@inject IUserOverflowWarmupService OverflowWarmup
 @inject IStringLocalizer<Resource> Localizer
 @inject IJSRuntime JS
 @inject NotificationService NotificationService
@@ -32,6 +38,7 @@
 
 @implements IDisposable
 
+<div class="reporting-page" inert="@(!RendererInfo.IsInteractive)" aria-busy="@isLoading">
 <RadzenStack Orientation="Orientation.Vertical" Gap="15px" Class="rz-p-4" Style="padding-top:0.5rem;">
 
     <RadzenStack Orientation="Orientation.Horizontal"
@@ -55,7 +62,7 @@
                                 ValueProperty="Value"
                                 @bind-Value="@dateRangeState.SelectedPreset"
                                 Change="@OnPresetChanged"
-                                Disabled="@(isLoading || !isDonorsInitialized)"
+                                Disabled="@ControlsDisabled"
                                 Style="width: 180px;">
                     <ValueTemplate>
                         <span style="display:flex;align-items:center;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding-right:1.75rem;width:100%;">
@@ -80,19 +87,19 @@
                     <div class="date-range-field">
                         <RadzenLabel Text="@Localizer["StartDate"]" />
                         <RadzenDatePicker @bind-Value="@dateRangeState.PendingStartDate" DateFormat="MM/dd/yyyy" Style="max-width:130px"
-                                          Disabled="@(isLoading || !isDonorsInitialized)"
+                                          Disabled="@ControlsDisabled"
                                           Change="@OnDatePickerChanged" />
                     </div>
                     <div class="date-range-field">
                         <RadzenLabel Text="@Localizer["EndDate"]" />
                         <RadzenDatePicker @bind-Value="@dateRangeState.PendingEndDate" DateFormat="MM/dd/yyyy" Style="max-width:130px"
-                                          Disabled="@(isLoading || !isDonorsInitialized)"
+                                          Disabled="@ControlsDisabled"
                                           Change="@OnDatePickerChanged" />
                     </div>
                     </div>
                     <RadzenButton Text="@Localizer["Apply"]"
                                   Click="@selectDateRange"
-                                  Disabled="@(isLoading || !isDonorsInitialized)"
+                                  Disabled="@ControlsDisabled"
                                   Size="ButtonSize.Small"
                                   Style="height: 38px;"
                                   ButtonStyle="ButtonStyle.Primary" />
@@ -104,7 +111,7 @@
             <div class="date-range-toolbar-box account-selector-box">
                 <div class="account-selector-row">
                     <RadzenLabel Text="@Localizer["Account"]" />
-                    @if (isInternUser)
+                    @if (isInternUser && userAccounts.Count == 1)
                     {
                         <div class="account-selector-readonly">@InternAccountDisplayName</div>
                     }
@@ -118,7 +125,7 @@
                                      ValueChanged="@(value => selectedAccount = value)"
                                      Change="@(async args => await accountSelection(args?.ToString() ?? string.Empty))"
                                      Placeholder="@Localizer["ChooseAccount"]"
-                                     Disabled="@(isLoading || !isDonorsInitialized)"
+                                     Disabled="@ControlsDisabled"
                                      AllowFiltering="@isAdminOrViewer"
                                      TextSelector="@(account => account.DisplayName)"
                                      Class="account-selector-dropdown-inline" />
@@ -148,6 +155,7 @@
             <div class="donor-search-row" style="margin-bottom:0.75rem; width:100%;">
                 <div id="donorAutoCompleteContainer" style="flex:1; min-width:280px;">
                     <RadzenAutoComplete TValue="string"
+                                        Disabled="@ControlsDisabled"
                                         Data="@GetSearchSuggestions()"
                                         @bind-Value="searchText"
                                         Placeholder="@Localizer["SearchDonors"]"
@@ -160,7 +168,7 @@
                                         @oninput="OnSearchInput"
                                         @onkeydown="OnSearchKeyDown" />
                 </div>
-                <RadzenButton Text="@Localizer["Clear"]" Click="@(()=> ClearDonorSelection())" ButtonStyle="ButtonStyle.Light" Style="margin-left:0.5rem;" />
+                <RadzenButton Text="@Localizer["Clear"]" Disabled="@ControlsDisabled" Click="@(()=> ClearDonorSelection())" ButtonStyle="ButtonStyle.Light" Style="margin-left:0.5rem;" />
             </div>
 
             @if (!string.IsNullOrWhiteSpace(selectedDonor))
@@ -182,7 +190,7 @@
                                              AllowTextSelection="false" />
                         </div>
                         <div style="text-align:right; margin-top:0.5rem;">
-                            <RadzenButton Icon="content_copy" Size="ButtonSize.Small" ButtonStyle="ButtonStyle.Light" Click="@(async () => await CopySelectedDonor())" Style="margin-bottom:0.25rem;" Text="@Localizer["Copy"]" />
+                            <RadzenButton Icon="content_copy" Disabled="@ControlsDisabled" Size="ButtonSize.Small" ButtonStyle="ButtonStyle.Light" Click="@(async () => await CopySelectedDonor())" Style="margin-bottom:0.25rem;" Text="@Localizer["Copy"]" />
                         </div>
                     </div>
                 </RadzenCard>
@@ -196,27 +204,27 @@
                     <div style="display:flex; gap:0.75rem; align-items:center; flex-wrap:wrap; flex:1;">
                         <label style="font-weight:600; color:#666; margin-right:0.5rem;">@Localizer["ColumnSelection"]</label>
                         <div style="display:flex; gap:0.5rem; align-items:center;">
-                            <RadzenCheckBox @bind-Value="showEmail" /> <span>@Localizer["Email"]</span>
+                            <RadzenCheckBox @bind-Value="showEmail" Disabled="@ControlsDisabled" /> <span>@Localizer["Email"]</span>
                         </div>
                         <div style="display:flex; gap:0.5rem; align-items:center;">
-                            <RadzenCheckBox @bind-Value="showPhone" /> <span>@Localizer["Phone"]</span>
+                            <RadzenCheckBox @bind-Value="showPhone" Disabled="@ControlsDisabled" /> <span>@Localizer["Phone"]</span>
                         </div>
                         <div style="display:flex; gap:0.5rem; align-items:center;">
-                            <RadzenCheckBox @bind-Value="showAddress" /> <span>@Localizer["Address"]</span>
+                            <RadzenCheckBox @bind-Value="showAddress" Disabled="@ControlsDisabled" /> <span>@Localizer["Address"]</span>
                         </div>
                         <div style="display:flex; gap:0.5rem; align-items:center;">
-                            <RadzenCheckBox @bind-Value="showFrequency" /> <span>@Localizer["Frequency"]</span>
+                            <RadzenCheckBox @bind-Value="showFrequency" Disabled="@ControlsDisabled" /> <span>@Localizer["Frequency"]</span>
                         </div>
                         <div style="display:flex; gap:0.5rem; align-items:center;">
-                            <RadzenCheckBox @bind-Value="showTotal" /> <span>@Localizer["TotalGiven"]</span>
+                            <RadzenCheckBox @bind-Value="showTotal" Disabled="@ControlsDisabled" /> <span>@Localizer["TotalGiven"]</span>
                         </div>
                     </div>
                     <div style="display:flex; gap:0.5rem; align-items:center;">
-                        <RadzenButton Icon="content_copy" Size="ButtonSize.Small" ButtonStyle="ButtonStyle.Light" Click="@(async () => await CopyDonorsInRange())" Style="margin-bottom:0.25rem;">@Localizer["Copy"]</RadzenButton>
-                        <RadzenButton Icon="download" Size="ButtonSize.Small" ButtonStyle="ButtonStyle.Primary" Click="@(async () => await DownloadDonorsExcel())" Style="margin-bottom:0.25rem;">@Localizer["DownloadExcel"]</RadzenButton>
+                        <RadzenButton Icon="content_copy" Disabled="@ControlsDisabled" Size="ButtonSize.Small" ButtonStyle="ButtonStyle.Light" Click="@(async () => await CopyDonorsInRange())" Style="margin-bottom:0.25rem;">@Localizer["Copy"]</RadzenButton>
+                        <RadzenButton Icon="download" Disabled="@ControlsDisabled" Size="ButtonSize.Small" ButtonStyle="ButtonStyle.Primary" Click="@(async () => await DownloadDonorsExcel())" Style="margin-bottom:0.25rem;">@Localizer["DownloadExcel"]</RadzenButton>
                         <div style="display:flex; gap:0.4rem; align-items:center; margin-left:0.5rem;">
                             <RadzenLabel Text="@Localizer["CompactView"]" />
-                            <RadzenCheckBox @bind-Value="useCompactView" />
+                            <RadzenCheckBox @bind-Value="useCompactView" Disabled="@ControlsDisabled" />
                         </div>
                     </div>
                 </div>
@@ -266,6 +274,7 @@
     }
 
 </RadzenStack>
+</div>
 
 <style>
     .donor-search-info-shell {
@@ -293,6 +302,12 @@
 </style>
 
 @code {
+    protected override string PrerenderKey => "Donors.InitialData";
+    private PersistingComponentStateSubscription persistenceSubscription;
+    private ReportingPrerenderState<DonorPageDataDto>? prerenderState;
+    private bool persistenceRegistered;
+    private bool deferToInteractive;
+    private bool ControlsDisabled => !RendererInfo.IsInteractive || isLoading || !isDonorsInitialized;
     private Cya2.Application.DTOs.DateRangeStateDto dateRangeState = new();
     private List<Cya2.Application.DTOs.DateRangePresetOptionDto> presetOptions = new();
 
@@ -334,11 +349,10 @@
     private bool isDonorsInitialized;
     private long donorRequestVersion;
 
-    private string InternAccountDisplayName => userAccounts
-        .Select(account => InternAccountUtility.GetAccountSelectorDisplayName(account.Fund, account.InternName))
-        .FirstOrDefault() ?? string.Empty;
+    private string InternAccountDisplayName => currentAccount is null ? string.Empty
+        : InternAccountUtility.GetAccountSelectorDisplayName(currentAccount.Fund, currentAccount.InternName);
 
-    protected override Task OnInitializedAsync() => InitializeDonorsAsync();
+    protected override Task InitializePageAsync() => InitializeDonorsAsync();
 
     private async Task InitializeDonorsAsync()
     {
@@ -358,11 +372,32 @@
 
             presetOptions = GetPresetOptions();
             dateRangeState = DateRangeStateService.InitializeDateRange(SessionUserStateService);
-            Logger.LogInformation("[Donors] Init state user={UserId} preset={Preset} range={Start:yyyy-MM-dd}..{End:yyyy-MM-dd}",
-                userId,
-                dateRangeState.SelectedPreset,
-                dateRangeState.StartDate,
-                dateRangeState.EndDate);
+            var requestedAccount = !string.IsNullOrEmpty(SessionUserStateService.SelectedAccountFund)
+                ? SessionUserStateService.SelectedAccountFund : SessionUserStateService.DefaultAccountFund;
+            var version = CacheVersions.Current;
+            var source = RendererInfo.IsInteractive ? "handoff" : "cache-probe";
+            var cached = RendererInfo.IsInteractive
+                ? await ReportingPrerenderState<DonorPageDataDto>.TryRestoreAsync(PersistentState, PrerenderKey,
+                    AuthorizationService, CacheVersions, OverflowWarmup, PageLogger, userId, requestedAccount,
+                    "All", dateRangeState, TakePendingState(), warmOverflow: false)
+                : await CachedDonorPageService.TryGetAsync(requestedAccount, "All", GetDonorSummaryWarmupRange(), userId);
+            if (IsPageDisposed) return;
+            if (cached is not null && version == CacheVersions.Current)
+            {
+                ApplyCachedPage(cached);
+                if (!RendererInfo.IsInteractive && currentAccount is not null)
+                    prerenderState = ReportingPrerenderState<DonorPageDataDto>.Capture(cached, userId, currentAccount,
+                        requestedAccount, "All", dateRangeState, version, cached.CanSearchAccounts);
+                PageLogger.LogInformation("Reporting data response: source={Source}, rows={Rows}", source, donorsInRange.Count);
+                isDonorsInitialized = true;
+                return;
+            }
+            if (!RendererInfo.IsInteractive)
+            {
+                deferToInteractive = true;
+                MarkLoadPhase("cache-probe-miss-deferred");
+                return;
+            }
 
             var userContext = await UserAccountContextService.GetContextAsync(userId, isAdminOrViewer)
                 ?? throw new UnauthorizedAccessException("The donor user context could not be resolved.");
@@ -393,6 +428,7 @@
                 currentAccount = userAccounts.FirstOrDefault(a => a.SelectionKey == selectedAccount) ?? userAccounts.FirstOrDefault();
                 if (currentAccount != null)
                 {
+                    isInternUser = !string.IsNullOrWhiteSpace(currentAccount.InternName);
                     selectedAccount = currentAccount.SelectionKey;
                     SessionUserStateService.SelectedAccountFund = selectedAccount;
                     if (!string.IsNullOrWhiteSpace(userId))
@@ -419,8 +455,39 @@
         }
         finally
         {
-            if (requestVersion == donorRequestVersion)
-                isLoading = false;
+            if (requestVersion == donorRequestVersion && !IsPageDisposed)
+                isLoading = deferToInteractive && !RendererInfo.IsInteractive;
+            if (!IsPageDisposed && !persistenceRegistered)
+            {
+                persistenceSubscription = PersistentState.RegisterOnPersisting(PersistInitialStateAsync, InteractiveServer);
+                persistenceRegistered = true;
+            }
+        }
+    }
+
+    private Task PersistInitialStateAsync()
+    {
+        if (prerenderState is not null && prerenderState.DataVersion == CacheVersions.Current)
+            PersistentState.PersistAsJson(PrerenderKey, prerenderState);
+        return Task.CompletedTask;
+    }
+
+    private void ApplyCachedPage(DonorPageDataDto data)
+    {
+        userAccounts = data.UserAccounts;
+        isAdminOrViewer = data.CanSearchAccounts;
+        selectedAccount = data.SelectedAccount;
+        currentAccount = userAccounts.Single(account => account.SelectionKey == selectedAccount);
+        isInternUser = !string.IsNullOrWhiteSpace(currentAccount.InternName);
+        subAccountsByAccountId[currentAccount.AccountId] = data.SubAccounts;
+        ConfigureSubAccountOptions(data.SubAccounts);
+        ApplyDonorRows(data.Donors);
+        if (RendererInfo.IsInteractive)
+        {
+            SessionUserStateService.SelectedAccountFund = selectedAccount;
+            if (string.IsNullOrWhiteSpace(SessionUserStateService.DefaultAccountFund))
+                SessionUserStateService.DefaultAccountFund = userAccounts.FirstOrDefault()?.SelectionKey ?? string.Empty;
+            if (!string.IsNullOrWhiteSpace(userId)) UserSelectionService.SetSelectedAccount(userId, selectedAccount);
         }
     }
 
@@ -464,8 +531,6 @@
         var separate = subAccounts
             .Where(sa => string.Equals(sa.Kind, "Separate", StringComparison.OrdinalIgnoreCase))
             .ToList();
-
-            PrepareDonorRows(donorsInRange);
 
         showSubAccountDropdown = separate.Any();
         subAccountOptions = new List<SubAccountOptionDto>();
@@ -544,13 +609,8 @@
 
         try
         {
-            Logger.LogInformation("[Donors] BuildDonorsInRange start user={UserId} accountId={AccountId} preset={Preset} range={Start:yyyy-MM-dd}..{End:yyyy-MM-dd} showSubAccountDropdown={ShowSubAccountDropdown}",
-                userId,
-                currentAccount.AccountId,
-                dateRangeState.SelectedPreset,
-                dateRangeState.StartDate,
-                dateRangeState.EndDate,
-                showSubAccountDropdown);
+            var access = await AuthorizationService.ValidateAccountAccessAsync(userId, currentAccount.AccountId);
+            if (!access.IsAuthorized) throw new UnauthorizedAccessException("The selected donor account is unavailable.");
 
             var range = dateRangeState.SelectedPreset == Cya2.Application.DTOs.DateRangePreset.AllDates
                 ? null
@@ -562,33 +622,31 @@
                 userId);
 
             if (requestVersion != donorRequestVersion) return;
-            donorsInRange = result;
-
-            PrepareDonorRows(donorsInRange);
-            foreach (var group in donorsInRange.GroupBy(d => d.Name, StringComparer.OrdinalIgnoreCase))
-            {
-                foreach (var donor in group)
-                    donor.SelectionLabel = group.Count() > 1 ? $"{donor.Name} (record {donor.DonorId})" : donor.Name;
-            }
-            ClearDonorSelection();
-            donorNames = donorsInRange
-                .Select(d => d.SelectionLabel)
-                .Where(n => !string.IsNullOrWhiteSpace(n))
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .OrderBy(n => n)
-                .ToList();
-            hasDonorResults = true;
+            ApplyDonorRows(result);
 
             SessionUserStateService.SelectedAccountFund = currentAccount.SelectionKey;
             if (!string.IsNullOrWhiteSpace(userId))
                 UserSelectionService.SetSelectedAccount(userId, currentAccount.SelectionKey);
 
-            Logger.LogInformation("Loaded {Count} donors for accountId={AccountId}", donorsInRange.Count, currentAccount.AccountId);
+            PageLogger.LogInformation("Reporting data response: source=normal, rows={Rows}", donorsInRange.Count);
         }
         catch (Exception ex)
         {
             ShowDonorsLoadFailure(ex, requestVersion);
         }
+    }
+
+    private void ApplyDonorRows(List<DonorSummaryDto> rows)
+    {
+        donorsInRange = rows;
+        PrepareDonorRows(donorsInRange);
+        foreach (var group in donorsInRange.GroupBy(d => d.Name, StringComparer.OrdinalIgnoreCase))
+            foreach (var donor in group)
+                donor.SelectionLabel = group.Count() > 1 ? $"{donor.Name} (record {donor.DonorId})" : donor.Name;
+        ClearDonorSelection();
+        donorNames = donorsInRange.Select(d => d.SelectionLabel).Where(name => !string.IsNullOrWhiteSpace(name))
+            .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(name => name).ToList();
+        hasDonorResults = true;
     }
 
     private async Task OnDonorSelected()
@@ -742,7 +800,7 @@
         selectedDonor = null;
         searchText = string.Empty;
         ResetDonorContact();
-        StateHasChanged();
+        if (!IsPageInitializing && !IsPageDisposed) StateHasChanged();
     }
 
     private void ResetDonorContact()
@@ -783,7 +841,12 @@
         await InvokeAsync(StateHasChanged);
     }
 
-    public void Dispose() { }
+    public override void Dispose()
+    {
+        base.Dispose();
+        Interlocked.Increment(ref donorRequestVersion);
+        persistenceSubscription.Dispose();
+    }
 
     private List<Cya2.Application.DTOs.DateRangePresetOptionDto> GetPresetOptions()
     {
@@ -828,6 +891,7 @@
             currentAccount = userAccounts.FirstOrDefault(a => a.SelectionKey == accountName);
             if (currentAccount != null)
             {
+                isInternUser = !string.IsNullOrWhiteSpace(currentAccount.InternName);
                 selectedAccount = accountName;
                 var account = new UserAccountContextAccount
                 {

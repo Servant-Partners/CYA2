@@ -16,6 +16,45 @@ namespace Cya2.Application.Tests;
 
 public sealed class UserOverflowWarmupTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CachedDonorsReuseBroadSharedOrUserOverflowFactsAndCurrentContacts(bool overflow)
+    {
+        var standard = AccountFactCacheWindow.GetStandardWindow(DateTime.UtcNow);
+        var fixture = overflow ? new Fixture() : new Fixture(range: new DateRange(standard.StartDate.AddDays(1), standard.StartDate.AddDays(3)));
+        Assert.Null(await fixture.CachedDonorsAsync());
+        Assert.Empty(fixture.Reader.DonationRanges);
+        await fixture.ReadDonationsAsync();
+        var reads = fixture.Reader.DonationRanges.Count;
+        var page = Assert.IsType<DonorPageDataDto>(await fixture.CachedDonorsAsync());
+        Assert.Equal(100m, Assert.Single(page.Donors).Total);
+        Assert.Equal("contact@example.test", page.Donors[0].Email);
+        Assert.Equal(reads, fixture.Reader.DonationRanges.Count);
+        Assert.Equal(1, fixture.Reader.ContactReads);
+        if (overflow)
+        {
+            Assert.Null(await fixture.CachedDonorsAsync("other"));
+            fixture.UserDonations.RemoveUser("user");
+            Assert.Null(await fixture.CachedDonorsAsync());
+        }
+        fixture.Versions.Invalidate(CacheDataDomains.Donations);
+        Assert.Null(await fixture.CachedDonorsAsync());
+    }
+
+    [Fact]
+    public async Task CachedDonorsDoNotPopulateMissingContactsOrUncoveredFutureDates()
+    {
+        var standard = AccountFactCacheWindow.GetStandardWindow(DateTime.UtcNow);
+        var fixture = new Fixture(range: new DateRange(standard.EndDate.AddDays(-2), standard.EndDate));
+        await fixture.Facts.GetDonationDataAsync(fixture.Account, "user", fixture.Range.StartDate, fixture.Range.EndDate);
+        Assert.Null(await fixture.CachedDonorsAsync());
+        Assert.Equal(0, fixture.Reader.ContactReads);
+        await fixture.ReadDonationsAsync();
+        Assert.Null(await fixture.CachedDonors.TryGetAsync(fixture.Account.Fund, "All", new DateRange(fixture.Range.StartDate, standard.EndDate.AddDays(1)), "user"));
+        Assert.Single(fixture.Reader.DonationRanges);
+    }
+
     [Fact]
     public async Task CachedReportingReads_ColdCacheDoesNotLoadFactsOrContacts()
     {
@@ -346,6 +385,7 @@ public sealed class UserOverflowWarmupTests
         public RecordingLogger Logger { get; } = new();
         private DonationService Donations { get; }
         private ExpenseService Expenses { get; }
+        public CachedDonorPageService CachedDonors { get; }
 
         public Fixture(bool future = false, DateRange? range = null)
         {
@@ -367,6 +407,8 @@ public sealed class UserOverflowWarmupTests
             var contacts = new DonorContactHydrationService(contactRepository, new DonorContactCache(), Versions, new DonorIdentityResolver());
             Warmup = new(Facts, contacts, Logger);
             var context = new Context(Account);
+            CachedDonors = new(Authorization, context, Facts, metadata, new DonorSummaryCache(), contacts, Versions,
+                new DonorFrequencyService(), new DonorMissingGiftService(), new DonorIdentityResolver(), NullLogger<CachedDonorPageService>.Instance);
             Donations = new(context, Facts, contacts, NullLogger<DonationService>.Instance, Authorization, Warmup);
             Expenses = new(NullLogger<ExpenseService>.Instance, context, Facts,
                 new AccountingTransactionProcessor(new ExpenseClassificationService()), Authorization, Warmup);
@@ -377,6 +419,8 @@ public sealed class UserOverflowWarmupTests
         public Task<DonationDataDto?> CachedDonationsAsync() => Donations.TryGetCachedDonationDataAsync(
             string.IsNullOrWhiteSpace(Account.InternName) ? Account.Fund : Account.InternName, "All", Range, "user");
         public Task<ExpenseDataDto?> CachedExpensesAsync() => Expenses.TryGetCachedExpenseDataAsync(Account.Fund, Range, "user");
+        public Task<DonorPageDataDto?> CachedDonorsAsync(string user = "user") => CachedDonors.TryGetAsync(
+            string.IsNullOrWhiteSpace(Account.InternName) ? Account.Fund : Account.InternName, "All", Range, user);
         public UserDonationDataCacheKey DonationKey(string user = "user") => new(user, Account.AccountId, Versions.Donations);
         public UserAccountingDataCacheKey AccountingKey(string user = "user") => new(user, Account.AccountId, Account.AccountingClass, Account.AccountNumber, Versions.Accounting);
         public void AssertOverflowCoverage(string user = "user")

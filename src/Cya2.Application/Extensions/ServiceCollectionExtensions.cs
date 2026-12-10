@@ -74,6 +74,7 @@ public static class ServiceCollectionExtensions
 
         // Donor management services - enabled for Donors.razor migration
         services.AddScoped<IDonorService, DonorService>();
+        services.AddScoped<ICachedDonorPageService, CachedDonorPageService>();
         services.AddScoped<IDonorExportService, DonorExportService>();
         services.AddSingleton<IDonorSummaryCache, DonorSummaryCache>();
         services.AddSingleton<IMissingGiftCache, MissingGiftCache>();
