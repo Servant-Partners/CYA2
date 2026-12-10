@@ -31,6 +31,7 @@ public static class WebHostApplicationBuilderExtensions
             app.UseHsts();
         }
 
+        app.UseMiddleware<ReportingResponseTimingMiddleware>();
         app.UseHttpsRedirection();
         app.UseAntiforgery();
 

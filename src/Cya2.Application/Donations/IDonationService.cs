@@ -14,3 +14,8 @@ public interface IDonationService
         bool isAdminOrViewer = false,
         bool forceRefresh = false);
 }
+
+public interface ICachedDonationService
+{
+    Task<DonationDataDto?> TryGetCachedDonationDataAsync(string accountName, string? subAccountSelection, DateRange dateRange, string userId);
+}

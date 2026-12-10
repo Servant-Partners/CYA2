@@ -8,7 +8,7 @@ using Cya2.Core.ValueObjects;
 
 namespace Cya2.Application.Services;
 
-public sealed class AccountFactDataService : IAccountFactDataService
+public sealed class AccountFactDataService : IAccountFactDataService, ICachedAccountFactDataService
 {
     private readonly IDonationDataCache _donations;
     private readonly IDonationDataCacheLoader _donationLoader;
@@ -64,7 +64,7 @@ public sealed class AccountFactDataService : IAccountFactDataService
             if (subAccounts.Count == 0) subAccounts.AddRange(overflowEntry.SubAccounts.Select(ToSubAccount));
         }
 
-        return new DonationCalculationData { Donations = records.Where(r => r.Date.Date >= startDate.Date && r.Date.Date <= endDate.Date).GroupBy(r => r.Id).Select(g => g.First()).ToList(), SubAccounts = subAccounts };
+        return new DonationCalculationData { Donations = FilterDonations(records, startDate, endDate), SubAccounts = subAccounts };
     }
 
     public async Task<List<AccountingRecord>> GetAccountingDataAsync(UserAccountContextAccount account, string userId, DateTime startDate, DateTime endDate, CancellationToken cancellationToken = default)
@@ -87,8 +87,56 @@ public sealed class AccountFactDataService : IAccountFactDataService
             records.AddRange(overflow.Transactions.Select(ToAccountingRecord));
         }
         if (overflowEntry is not null) records.AddRange(overflowEntry.Transactions.Select(ToAccountingRecord));
-        return records.Where(r => r.Date.Date >= startDate.Date && r.Date.Date <= endDate.Date).GroupBy(r => r.Id).Select(g => g.First()).ToList();
+        return FilterAccounting(records, startDate, endDate);
     }
+
+    public bool TryGetDonationData(UserAccountContextAccount account, string userId, DateTime startDate, DateTime endDate, out DonationCalculationData data)
+    {
+        data = new();
+        var standard = AccountFactCacheWindow.GetStandardWindow(DateTime.UtcNow);
+        _userDonations.TryGet(new(userId, account.AccountId, _versions.Donations), out var overflow);
+        if (GetMissingRanges(startDate, endDate, standard, overflow?.Coverage).Any()) return false;
+
+        var records = new List<DonationRecord>();
+        if (startDate.Date <= standard.EndDate && endDate.Date >= standard.StartDate)
+        {
+            if (!_donations.TryGet(new(account.AccountId, _versions.Donations, standard.StartDate, standard.EndDate), out var shared)) return false;
+            records.AddRange(shared.Donations.Select(record => ToDonationRecord(record, account.InternName)));
+            data.SubAccounts.AddRange(shared.SubAccounts.Select(ToSubAccount));
+        }
+        if (overflow is not null)
+        {
+            records.AddRange(overflow.Donations.Select(record => ToDonationRecord(record, account.InternName)));
+            if (data.SubAccounts.Count == 0) data.SubAccounts.AddRange(overflow.SubAccounts.Select(ToSubAccount));
+        }
+        data.Donations.AddRange(FilterDonations(records, startDate, endDate));
+        return true;
+    }
+
+    public bool TryGetAccountingData(UserAccountContextAccount account, string userId, DateTime startDate, DateTime endDate, out List<AccountingRecord> data)
+    {
+        data = [];
+        if (!string.IsNullOrWhiteSpace(account.InternName)) return true;
+        var standard = AccountFactCacheWindow.GetStandardWindow(DateTime.UtcNow);
+        _userAccounting.TryGet(new(userId, account.AccountId, account.AccountingClass, account.AccountNumber, _versions.Accounting), out var overflow);
+        if (GetMissingRanges(startDate, endDate, standard, overflow?.Coverage).Any()) return false;
+
+        var records = new List<AccountingRecord>();
+        if (startDate.Date <= standard.EndDate && endDate.Date >= standard.StartDate)
+        {
+            if (!_accounting.TryGet(new(account.AccountId, account.AccountingClass, account.AccountNumber, _versions.Accounting, standard.StartDate, standard.EndDate), out var shared)) return false;
+            records.AddRange(shared.Transactions.Select(ToAccountingRecord));
+        }
+        if (overflow is not null) records.AddRange(overflow.Transactions.Select(ToAccountingRecord));
+        data = FilterAccounting(records, startDate, endDate);
+        return true;
+    }
+
+    private static List<DonationRecord> FilterDonations(IEnumerable<DonationRecord> records, DateTime startDate, DateTime endDate)
+        => records.Where(r => r.Date.Date >= startDate.Date && r.Date.Date <= endDate.Date).GroupBy(r => r.Id).Select(g => g.First()).ToList();
+
+    private static List<AccountingRecord> FilterAccounting(IEnumerable<AccountingRecord> records, DateTime startDate, DateTime endDate)
+        => records.Where(r => r.Date.Date >= startDate.Date && r.Date.Date <= endDate.Date).GroupBy(r => r.Id).Select(g => g.First()).ToList();
 
     private async Task<UserDonationDataCacheEntry> GetUserDonationOverflowAsync(UserAccountContextAccount account, string userId, DateRange range, CancellationToken cancellationToken)
     {

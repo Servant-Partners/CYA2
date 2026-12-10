@@ -2,35 +2,46 @@ using Cya2.Application.DTOs;
 using Cya2.Application.Interfaces;
 using Cya2.Core.ValueObjects;
 using Cya2.Core.Interfaces;
-using Cya2.Core.Utilities;
 using Microsoft.Extensions.Logging;
+using Cya2.Application.Diagnostics;
 
 namespace Cya2.Application.Services;
 
-public class DonationService : IDonationService
+public class DonationService : IDonationService, ICachedDonationService
 {
     private readonly IUserAccountContextService _userAccountContextService;
     private readonly IAccountFactDataService _accountFactDataService;
     private readonly IDonorContactHydrationService _donorContactHydrationService;
     private readonly ILogger<DonationService> _logger;
     private readonly IUserAuthorizationService _authorizationService;
+    private readonly IUserOverflowWarmupService _overflowWarmup;
 
     public DonationService(
         IUserAccountContextService userAccountContextService,
         IAccountFactDataService accountFactDataService,
         IDonorContactHydrationService donorContactHydrationService,
         ILogger<DonationService> logger,
-        IUserAuthorizationService authorizationService)
+        IUserAuthorizationService authorizationService,
+        IUserOverflowWarmupService overflowWarmup)
     {
         _userAccountContextService = userAccountContextService;
         _accountFactDataService = accountFactDataService;
         _donorContactHydrationService = donorContactHydrationService;
         _logger = logger;
         _authorizationService = authorizationService;
+        _overflowWarmup = overflowWarmup;
     }
 
     public async Task<DonationDataDto> GetDonationDataAsync(string accountName, string? subAccountSelection, DateRange dateRange, string userId, bool isAdminOrViewer = false, bool forceRefresh = false)
+        => await LoadAsync(accountName, subAccountSelection, dateRange, userId, isAdminOrViewer, cacheOnly: false)
+            ?? throw new InvalidOperationException("A normal donation read must return a result.");
+
+    public Task<DonationDataDto?> TryGetCachedDonationDataAsync(string accountName, string? subAccountSelection, DateRange dateRange, string userId)
+        => LoadAsync(accountName, subAccountSelection, dateRange, userId, false, cacheOnly: true);
+
+    private async Task<DonationDataDto?> LoadAsync(string accountName, string? subAccountSelection, DateRange dateRange, string userId, bool isAdminOrViewer, bool cacheOnly)
     {
+        using var timing = new LoadTiming(_logger, cacheOnly ? "Donations.CacheOnly" : "Donations.Data");
         var result = new DonationDataDto();
         dateRange = NormalizeDateRange(dateRange);
         var normalizedSubSelection = string.IsNullOrWhiteSpace(subAccountSelection) ? "All" : subAccountSelection;
@@ -38,19 +49,33 @@ public class DonationService : IDonationService
         try
         {
             var authorization = await _authorizationService.ValidateUserAsync(userId);
+            timing.Mark(authorization.IsAuthorized ? "user-authorized" : "user-denied");
             if (!authorization.IsAuthorized)
-                return result;
+                return cacheOnly ? null : result;
 
-            var context = await _userAccountContextService.GetContextAsync(userId, isAdminOrViewer);
+            UserAccountContext? context;
+            if (cacheOnly)
+            {
+                if (_userAccountContextService is not ICachedUserAccountContextService cachedContext
+                    || !cachedContext.TryGetContext(userId, authorization, out var currentContext))
+                {
+                    timing.Mark("context-cache-miss");
+                    return null;
+                }
+                context = currentContext;
+            }
+            else context = await _userAccountContextService.GetContextAsync(userId, isAdminOrViewer);
+            timing.Mark("context-response");
             if (context == null || (!context.IsIntern && (context.Accounts == null || context.Accounts.Count == 0)))
             {
                 _logger.LogWarning("Donation context unavailable (isAdminOrViewer={IsAdminOrViewer})", isAdminOrViewer);
-                return result; // no accounts available
+                return cacheOnly ? null : result;
             }
 
-            if (!context.IsIntern && !string.IsNullOrWhiteSpace(accountName))
+            if (!cacheOnly && !context.IsIntern && !string.IsNullOrWhiteSpace(accountName))
             {
                 authorization = await _authorizationService.ValidateAccountAccessAsync(userId, accountName);
+                timing.Mark("account-authorization-response");
                 if (!authorization.IsAuthorized)
                     return result;
             }
@@ -77,6 +102,16 @@ public class DonationService : IDonationService
             var selected = context.IsIntern
                 ? new UserAccountContextAccount { InternName = context.InternName }
                 : _userAccountContextService.ResolveSelectedAccount(context, string.IsNullOrWhiteSpace(accountName) ? null : accountName);
+            if (cacheOnly)
+            {
+                if (selected is null || (!string.IsNullOrWhiteSpace(accountName)
+                    && !string.Equals(accountName, string.IsNullOrWhiteSpace(selected.InternName) ? selected.Fund : selected.InternName,
+                        string.IsNullOrWhiteSpace(selected.InternName) ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))) return null;
+                var access = await _authorizationService.ValidateAccountAccessAsync(userId, selected.AccountId);
+                timing.Mark("account-authorization-response");
+                if (!access.IsAuthorized || access.UserId != authorization.UserId
+                    || access.CanAccessAllAccounts != authorization.CanAccessAllAccounts) return null;
+            }
             if (selected != null)
             {
                 result.SelectedAccount = string.IsNullOrWhiteSpace(selected.InternName) ? selected.Fund : selected.InternName;
@@ -92,14 +127,31 @@ public class DonationService : IDonationService
             }
 
             result.SelectedSubAccount = normalizedSubSelection;
-            var selectedIsInternAccount = context.IsIntern || (selected != null && InternAccountUtility.IsInternFund(selected.Fund));
-            var selectedData = selected is null
-                ? new DonationCalculationData()
-                : await _accountFactDataService.GetDonationDataAsync(
-                    selected,
-                    userId,
-                    dateRange.StartDate,
-                    dateRange.EndDate);
+            var selectedIsInternAccount = context.IsIntern || !string.IsNullOrWhiteSpace(selected?.InternName);
+            var selectedData = new DonationCalculationData();
+            if (selected is not null)
+            {
+                if (cacheOnly)
+                {
+                    if (_accountFactDataService is not ICachedAccountFactDataService cachedFacts
+                        || !cachedFacts.TryGetDonationData(selected, userId, dateRange.StartDate, dateRange.EndDate, out selectedData))
+                    {
+                        timing.Mark("fact-cache-miss");
+                        return null;
+                    }
+                }
+                else
+                {
+                    var dataTask = _accountFactDataService.GetDonationDataAsync(
+                        selected,
+                        userId,
+                        dateRange.StartDate,
+                        dateRange.EndDate);
+                    await Task.WhenAll(dataTask, _overflowWarmup.WarmAsync(selected, userId, dateRange));
+                    selectedData = await dataTask;
+                }
+            }
+            timing.Mark("facts-and-prefetch-response");
             // Build sub-account options for the selected account when Separate sub-accounts exist.
             var separateSubAccounts = new List<Cya2.Core.Entities.SubAccount>();
             var mergedSubAccounts = new List<Cya2.Core.Entities.SubAccount>();
@@ -202,7 +254,17 @@ public class DonationService : IDonationService
                 .Where(record => selectedIsInternAccount || selectedFunds.Contains(record.Fund))
                 .ToList();
 
-            await _donorContactHydrationService.HydrateAsync(donationRecords);
+            if (cacheOnly)
+            {
+                if (_donorContactHydrationService is not ICachedDonorContactHydrationService cachedContacts
+                    || !cachedContacts.TryHydrate(donationRecords))
+                {
+                    timing.Mark("contact-cache-miss");
+                    return null;
+                }
+            }
+            else await _donorContactHydrationService.HydrateAsync(donationRecords);
+            timing.Mark("contacts-response");
 
             result.DonorContacts = donationRecords
                 .Where(record => record.DonorId > 0)
@@ -244,14 +306,17 @@ public class DonationService : IDonationService
 
             result.CachedStartDate = dateRange.StartDate;
             result.CachedEndDate = dateRange.EndDate;
+            timing.Mark("projection-completed");
         }
         catch (Exception ex)
         {
+            timing.Mark("read-failed");
             _logger.LogError(
                 "Failed to load donation data. ExceptionType={ExceptionType}, range={StartDate:yyyy-MM-dd}..{EndDate:yyyy-MM-dd}",
                 ex.GetType().Name,
                 dateRange.StartDate,
                 dateRange.EndDate);
+            if (cacheOnly) return null;
         }
 
         return result;

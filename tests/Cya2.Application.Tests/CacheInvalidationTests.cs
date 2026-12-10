@@ -14,6 +14,40 @@ namespace Cya2.Application.Tests;
 public sealed class CacheInvalidationTests
 {
     [Fact]
+    public async Task CachedAccountContext_RequiresCurrentGenerationIdentityAndPrivilegesWithoutLoadingOnMiss()
+    {
+        var versions = new CacheInvalidationVersion();
+        var user = new User { Id = 908, AuthLevel = "User" };
+        var account = new Account { AccountId = 48, Fund = "TEST-CACHED-CONTEXT" };
+        var access = new FakeUserAccountAccessRepository(account);
+        var service = new UserAccountContextService(new FakeUserRepository(user), access, new FakeAccountRepository(account),
+            versions, NullLogger<UserAccountContextService>.Instance);
+        var userId = user.Id.ToString();
+        var authorization = new UserAuthorizationResult(true, true, false, false, user.Id, string.Empty);
+        service.Invalidate(userId);
+        try
+        {
+            Assert.False(service.TryGetContext(userId, authorization, out _));
+            Assert.Equal(0, access.GetUserAccountsCallCount);
+            await service.GetContextAsync(userId);
+            Assert.True(service.TryGetContext(userId, authorization, out var cached));
+            Assert.Equal(48, Assert.Single(cached.Accounts).AccountId);
+            Assert.False(service.TryGetContext(userId, authorization with { IsAuthorized = false }, out _));
+            Assert.False(service.TryGetContext(userId, authorization with { UserId = 909 }, out _));
+            Assert.False(service.TryGetContext(userId, authorization with { IsViewer = true }, out _));
+            Assert.Equal(1, access.GetUserAccountsCallCount);
+            await service.GetContextAsync(userId);
+            versions.Invalidate(CacheDataDomains.AccountMetadata);
+            Assert.False(service.TryGetContext(userId, authorization, out _));
+            Assert.Equal(2, access.GetUserAccountsCallCount);
+        }
+        finally
+        {
+            service.Invalidate(userId);
+        }
+    }
+
+    [Fact]
     public async Task UserAccountContextService_LoadFailurePropagatesAndIsNotCachedAsMissingContext()
     {
         var user = new User { Id = 907, AuthLevel = "User" };
