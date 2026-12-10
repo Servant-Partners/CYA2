@@ -1,5 +1,6 @@
 using System.Net;
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.Reflection;
 using System.Security.Claims;
 using System.Text.RegularExpressions;
@@ -230,9 +231,11 @@ public sealed class ReportingPrerenderingTests
     }
 
     [Theory]
-    [InlineData("/donations", true)]
-    [InlineData("/expenses", false)]
-    public async Task HttpResponse_ContainsCachedDataAndProtectedServerState(string path, bool donations)
+    [InlineData("/donations", true, "en-US")]
+    [InlineData("/expenses", false, "en-US")]
+    [InlineData("/donations", true, "es-US")]
+    [InlineData("/expenses", false, "es-US")]
+    public async Task HttpResponse_ContainsCachedDataAndProtectedServerState(string path, bool donations, string culture)
     {
         var backend = new Backend();
         using var logs = new RecordingLogs();
@@ -247,10 +250,11 @@ public sealed class ReportingPrerenderingTests
         }));
         using var client = host.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost"), AllowAutoRedirect = false });
         client.DefaultRequestHeaders.Add(WebAuthorizationTestHost.IdentityHeader, "regular");
+        client.DefaultRequestHeaders.Add("Accept-Language", culture);
         using var response = await client.GetAsync(path);
         var html = WebUtility.HtmlDecode(await response.Content.ReadAsStringAsync());
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.Contains(ExpectedAmount(donations), html);
+        Assert.Contains(123.45m.ToString(donations ? "C0" : "C2", CultureInfo.GetCultureInfo(culture)), html);
         Assert.Contains("Blazor-Server-Component-State:", html);
         Assert.DoesNotContain(donations ? "Donations.InitialData" : "Expenses.InitialData", html);
         Assert.DoesNotContain("<blazor-ssr", html);

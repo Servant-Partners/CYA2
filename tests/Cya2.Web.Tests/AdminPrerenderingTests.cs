@@ -1,4 +1,5 @@
 using System.Net;
+using System.Globalization;
 using System.Reflection;
 using System.Security.Claims;
 using System.Text.RegularExpressions;
@@ -116,6 +117,28 @@ public sealed class AdminPrerenderingTests
         AssertDisabledControls(await fixture.HtmlAsync());
         Assert.Single((await fixture.PersistAsync()).State);
         AssertLoads(fixture.Backend, 1);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("es-US")]
+    public async Task InteractiveFixture_UsesDefaultApplicationCultureRegardlessOfAmbientCulture(string ambientCulture)
+    {
+        var previousCulture = CultureInfo.CurrentCulture;
+        var previousUiCulture = CultureInfo.CurrentUICulture;
+        try
+        {
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(ambientCulture);
+            CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(ambientCulture);
+            await using var fixture = new Fixture(interactive: true);
+            await fixture.RenderAsync();
+            AssertReadyControls(await fixture.HtmlAsync());
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = previousCulture;
+            CultureInfo.CurrentUICulture = previousUiCulture;
+        }
     }
 
     [Fact]
@@ -322,6 +345,8 @@ public sealed class AdminPrerenderingTests
 
     private sealed class Fixture : IAsyncDisposable
     {
+        private readonly CultureInfo previousCulture = CultureInfo.CurrentCulture;
+        private readonly CultureInfo previousUiCulture = CultureInfo.CurrentUICulture;
         private readonly WebAuthorizationTestHost root = new();
         private readonly WebApplicationFactory<Program> host;
         private readonly AsyncServiceScope scope;
@@ -337,6 +362,8 @@ public sealed class AdminPrerenderingTests
 
         public Fixture(Preload? backend = null, string userId = "1", bool interactive = false)
         {
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("en-US");
+            CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("en-US");
             Backend = backend ?? new();
             host = root.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
             {
@@ -383,6 +410,8 @@ public sealed class AdminPrerenderingTests
             await scope.DisposeAsync();
             await host.DisposeAsync();
             await root.DisposeAsync();
+            CultureInfo.CurrentCulture = previousCulture;
+            CultureInfo.CurrentUICulture = previousUiCulture;
         }
     }
 
