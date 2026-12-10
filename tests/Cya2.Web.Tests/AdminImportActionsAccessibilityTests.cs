@@ -4,7 +4,7 @@ using System.Text.RegularExpressions;
 using Cya2.Application.Interfaces;
 using cya2.Components.Administration;
 using Microsoft.AspNetCore.Components;
-using Microsoft.AspNetCore.Components.Web;
+using Microsoft.AspNetCore.Components.HtmlRendering.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.JSInterop;
@@ -47,14 +47,15 @@ public sealed class AdminImportActionsAccessibilityTests
         services.AddSingleton<IAdminPreloadService>(CreateStub<IAdminPreloadService>());
         services.AddSingleton<IAccountSnapshotWarmupService>(CreateStub<IAccountSnapshotWarmupService>());
         await using var provider = services.BuildServiceProvider();
-        await using var renderer = new HtmlRenderer(provider, provider.GetRequiredService<ILoggerFactory>());
+        await using var renderer = new InteractiveHtmlRenderer(provider, provider.GetRequiredService<ILoggerFactory>());
 
-        var root = await renderer.Dispatcher.InvokeAsync(() => renderer.RenderComponentAsync<AdminImportActions>(
+        var root = await renderer.Dispatcher.InvokeAsync(() => renderer.BeginRenderingComponent(typeof(AdminImportActions),
             ParameterView.FromDictionary(new Dictionary<string, object?>
             {
                 [nameof(AdminImportActions.NotifyAdmin)] = (Action<NotificationMessage>)(_ => { }),
                 [nameof(AdminImportActions.RollbackSectionId)] = new object()
             })));
+        await root.QuiescenceTask;
         var html = await renderer.Dispatcher.InvokeAsync(root.ToHtmlString);
 
         AssertFilePicker(html, "donationFileInput", donationLabel);
@@ -68,6 +69,9 @@ public sealed class AdminImportActionsAccessibilityTests
         Assert.Contains($"id=\"{id}\"", html);
         Assert.Contains("class=\"admin-upload-input\"", html);
         Assert.Contains("accept=\".xlsx\"", html);
+        var input = Regex.Match(html, $"<input\\b(?=[^>]*\\bid=\"{Regex.Escape(id)}\")[^>]*>").Value;
+        Assert.NotEmpty(input);
+        Assert.DoesNotContain("disabled", input);
         var label = Regex.Match(html, $"<label\\b[^>]*\\bfor=\"{Regex.Escape(id)}\"[^>]*>.*?</label>", RegexOptions.Singleline);
         Assert.True(label.Success, $"No label associated with {id} was rendered.");
         Assert.Contains("admin-upload-label", label.Value);
@@ -75,6 +79,11 @@ public sealed class AdminImportActionsAccessibilityTests
     }
 
     private static T CreateStub<T>() where T : class => DispatchProxy.Create<T, UnusedServiceProxy>();
+
+    private sealed class InteractiveHtmlRenderer(IServiceProvider services, ILoggerFactory loggerFactory) : StaticHtmlRenderer(services, loggerFactory)
+    {
+        protected override RendererInfo RendererInfo => new("AdminUploadTest", true);
+    }
 
     public class UnusedServiceProxy : DispatchProxy
     {

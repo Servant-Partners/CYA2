@@ -7,32 +7,36 @@ using Cya2.Core.ValueObjects;
 using Cya2.Core.Services;
 using Cya2.Core.Utilities;
 using Cya2.Application.Models;
+using Cya2.Application.Diagnostics;
 
 namespace Cya2.Application.Services;
 
 /// <summary>
 /// Expense management service implementation for clean architecture
 /// </summary>
-public class ExpenseService : IExpenseService
+public class ExpenseService : IExpenseService, ICachedExpenseService
 {
     private readonly ILogger<ExpenseService> _logger;
     private readonly IUserAccountContextService _userAccountContextService;
     private readonly IAccountFactDataService _accountFactDataService;
     private readonly IAccountingTransactionProcessor _accountingTransactionProcessor;
     private readonly IUserAuthorizationService _authorizationService;
+    private readonly IUserOverflowWarmupService _overflowWarmup;
 
     public ExpenseService(
         ILogger<ExpenseService> logger,
         IUserAccountContextService userAccountContextService,
         IAccountFactDataService accountFactDataService,
         IAccountingTransactionProcessor accountingTransactionProcessor,
-        IUserAuthorizationService authorizationService)
+        IUserAuthorizationService authorizationService,
+        IUserOverflowWarmupService overflowWarmup)
     {
         _logger = logger;
         _userAccountContextService = userAccountContextService;
         _accountFactDataService = accountFactDataService;
         _accountingTransactionProcessor = accountingTransactionProcessor;
         _authorizationService = authorizationService;
+        _overflowWarmup = overflowWarmup;
     }
 
     public async Task<List<AccountOptionDto>> GetUserAccountsAsync(string userId, bool isAdminOrViewer = false)
@@ -53,20 +57,42 @@ public class ExpenseService : IExpenseService
     }
 
     public async Task<ExpenseDataDto> GetExpenseDataAsync(string accountName, DateRange dateRange, string userId, bool isAdminOrViewer = false)
+        => await LoadAsync(accountName, dateRange, userId, isAdminOrViewer, cacheOnly: false)
+            ?? throw new InvalidOperationException("A normal expense read must return a result.");
+
+    public Task<ExpenseDataDto?> TryGetCachedExpenseDataAsync(string accountName, DateRange dateRange, string userId)
+        => LoadAsync(accountName, dateRange, userId, false, cacheOnly: true);
+
+    private async Task<ExpenseDataDto?> LoadAsync(string accountName, DateRange dateRange, string userId, bool isAdminOrViewer, bool cacheOnly)
     {
+        using var timing = new LoadTiming(_logger, cacheOnly ? "Expenses.CacheOnly" : "Expenses.Data");
         try
         {
-            var authorization = string.IsNullOrWhiteSpace(accountName)
+            var authorization = cacheOnly || string.IsNullOrWhiteSpace(accountName)
                 ? await _authorizationService.ValidateUserAsync(userId)
                 : await _authorizationService.ValidateAccountAccessAsync(userId, accountName);
+            timing.Mark(authorization.IsAuthorized ? "authorization-allowed" : "authorization-denied");
             if (!authorization.IsAuthorized)
-                return new ExpenseDataDto();
+                return cacheOnly ? null : new ExpenseDataDto();
 
-            var context = await _userAccountContextService.GetContextAsync(userId, isAdminOrViewer);
+            UserAccountContext? context;
+            if (cacheOnly)
+            {
+                if (_userAccountContextService is not ICachedUserAccountContextService cachedContext
+                    || !cachedContext.TryGetContext(userId, authorization, out var currentContext))
+                {
+                    timing.Mark("context-cache-miss");
+                    return null;
+                }
+                context = currentContext;
+            }
+            else context = await _userAccountContextService.GetContextAsync(userId, isAdminOrViewer);
+            timing.Mark("context-response");
             var contextAccounts = context?.Accounts ?? new List<UserAccountContextAccount>();
 
             if (context == null || !contextAccounts.Any())
             {
+                if (cacheOnly) return null;
                 _logger.LogWarning("No accounts found for user.");
                 return new ExpenseDataDto
                 {
@@ -79,12 +105,21 @@ public class ExpenseService : IExpenseService
             var selectedAccount = _userAccountContextService.ResolveSelectedAccount(context, accountName);
             if (selectedAccount == null)
             {
+                if (cacheOnly) return null;
                 return new ExpenseDataDto
                 {
                     UserAccounts = contextAccounts.Select(MapToAccountOptionDto).ToList(),
                     IsInternUser = context.IsIntern,
                     CanSearchAccounts = context.IsAdminOrViewer
                 };
+            }
+
+            if (cacheOnly)
+            {
+                var access = await _authorizationService.ValidateAccountAccessAsync(userId, selectedAccount.AccountId);
+                timing.Mark("account-authorization-response");
+                if (!access.IsAuthorized || access.UserId != authorization.UserId
+                    || access.CanAccessAllAccounts != authorization.CanAccessAllAccounts) return null;
             }
 
             if (!string.IsNullOrWhiteSpace(selectedAccount.InternName))
@@ -97,7 +132,23 @@ public class ExpenseService : IExpenseService
                     DateRangeEnd = dateRange.EndDate
                 };
 
-            var accountingData = await LoadAccountingDataAsync(selectedAccount, dateRange, userId);
+            List<AccountingRecord> accountingData;
+            if (cacheOnly)
+            {
+                if (_accountFactDataService is not ICachedAccountFactDataService cachedFacts
+                    || !cachedFacts.TryGetAccountingData(selectedAccount, userId, dateRange.StartDate, dateRange.EndDate, out accountingData))
+                {
+                    timing.Mark("fact-cache-miss");
+                    return null;
+                }
+            }
+            else
+            {
+                var accountingTask = LoadAccountingDataAsync(selectedAccount, dateRange, userId);
+                await Task.WhenAll(accountingTask, _overflowWarmup.WarmAsync(selectedAccount, userId, dateRange));
+                accountingData = await accountingTask;
+            }
+            timing.Mark("facts-and-prefetch-response");
 
             var categorized = _accountingTransactionProcessor.Process(selectedAccount, accountingData);
 
@@ -118,15 +169,18 @@ public class ExpenseService : IExpenseService
                 DateRangeEnd = dateRange.EndDate
             };
 
+            timing.Mark("projection-completed");
             return result;
         }
         catch (Exception ex)
         {
+            timing.Mark("read-failed");
             _logger.LogError(
                 "Error getting expense data. ExceptionType={ExceptionType}, range={Start:yyyy-MM-dd}..{End:yyyy-MM-dd}",
                 ex.GetType().Name,
                 dateRange.StartDate,
                 dateRange.EndDate);
+            if (cacheOnly) return null;
             var fallbackAccounts = await GetUserAccountsAsync(userId, isAdminOrViewer);
             return new ExpenseDataDto
             {

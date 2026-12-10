@@ -23,6 +23,11 @@
     outline-offset: 2px;
 }
 
+::deep .admin-upload-input:disabled + .admin-upload-label {
+    opacity: 0.5;
+    cursor: not-allowed !important;
+}
+
 @media (forced-colors: active) {
     ::deep .admin-upload-input:focus-visible + .admin-upload-label {
         outline-color: Highlight;

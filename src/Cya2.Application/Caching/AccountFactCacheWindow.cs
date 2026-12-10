@@ -15,8 +15,8 @@ public static class AccountFactCacheWindow
         var coveredEnd = coveredRange.EndDate.Date;
 
         if (start < coveredStart)
-            yield return new DateRange(start, coveredStart.AddDays(-1));
+            yield return new DateRange(start, end < coveredStart ? end : coveredStart.AddDays(-1));
         if (end > coveredEnd)
-            yield return new DateRange(coveredEnd.AddDays(1), end);
+            yield return new DateRange(start > coveredEnd ? start : coveredEnd.AddDays(1), end);
     }
 }

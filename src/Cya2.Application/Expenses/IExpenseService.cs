@@ -14,3 +14,8 @@ public interface IExpenseService
     Task<List<ExpenseTransactionDto>> GetTransferTransactionsAsync(string accountName, DateRange dateRange, string userId, bool isAdminOrViewer = false);
     Task<ExpenseSummaryDto> GetExpenseSummaryAsync(string accountName, DateRange dateRange, string userId, bool isAdminOrViewer = false);
 }
+
+public interface ICachedExpenseService
+{
+    Task<ExpenseDataDto?> TryGetCachedExpenseDataAsync(string accountName, DateRange dateRange, string userId);
+}

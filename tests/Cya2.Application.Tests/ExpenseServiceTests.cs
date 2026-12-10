@@ -42,12 +42,14 @@ public sealed class ExpenseServiceTests
             userRepository,
             accessRepository,
             NullLogger<UserAuthorizationService>.Instance);
+        var facts = new FakeAccountFactDataService();
         var service = new ExpenseService(
             NullLogger<ExpenseService>.Instance,
             contextService,
-            new FakeAccountFactDataService(),
+            facts,
             new AccountingTransactionProcessor(new ExpenseClassificationService()),
-            authorizationService);
+            authorizationService,
+            new UserOverflowWarmupService(facts, new NoOpContacts(), NullLogger<UserOverflowWarmupService>.Instance));
 
         var result = await service.GetExpenseDataAsync(
             string.Empty,
@@ -120,5 +122,10 @@ public sealed class ExpenseServiceTests
     {
         public Task<DonationCalculationData> GetDonationDataAsync(UserAccountContextAccount account, string userId, DateTime startDate, DateTime endDate, CancellationToken cancellationToken = default) => Task.FromResult(new DonationCalculationData());
         public Task<List<AccountingRecord>> GetAccountingDataAsync(UserAccountContextAccount account, string userId, DateTime startDate, DateTime endDate, CancellationToken cancellationToken = default) => Task.FromResult(new List<AccountingRecord>());
+    }
+
+    private sealed class NoOpContacts : IDonorContactHydrationService
+    {
+        public Task HydrateAsync(IEnumerable<DonationRecord> donations, CancellationToken cancellationToken = default) => Task.CompletedTask;
     }
 }

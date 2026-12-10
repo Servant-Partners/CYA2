@@ -22,6 +22,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<DonorMissingGiftService>();
         services.AddScoped<ISessionUserStateService, SessionUserStateService>();
         services.AddScoped<IAccountFactDataService, AccountFactDataService>();
+        services.AddScoped<IUserOverflowWarmupService, UserOverflowWarmupService>();
         services.AddSingleton<ISessionImportProgressService, SessionImportProgressService>();
         services.AddScoped<IDateRangeStateService, DateRangeStateService>();
         services.AddScoped<IUserAccountContextService, UserAccountContextService>();

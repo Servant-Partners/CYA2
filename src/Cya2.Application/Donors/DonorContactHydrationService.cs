@@ -5,7 +5,7 @@ using Cya2.Core.Services;
 
 namespace Cya2.Application.Services;
 
-public sealed class DonorContactHydrationService : IDonorContactHydrationService
+public sealed class DonorContactHydrationService : IDonorContactHydrationService, ICachedDonorContactHydrationService
 {
     private readonly IDonorContactReadRepository _donorContactReadRepository;
     private readonly IDonorContactCache _donorContactCache;
@@ -68,28 +68,50 @@ public sealed class DonorContactHydrationService : IDonorContactHydrationService
                 continue;
             }
 
-            donation.Address = JoinContactValues(contacts.Where(contact => IsContactType(contact, "AddressLine1")).Select(contact => contact.ContactValue));
-            donation.City = JoinContactValues(contacts.Where(contact => IsContactType(contact, "City")).Select(contact => contact.ContactValue));
-            donation.State = JoinContactValues(contacts.Where(contact => IsContactType(contact, "State")).Select(contact => contact.ContactValue));
-            donation.PostalCode = JoinContactValues(contacts.Where(contact => IsContactType(contact, "PostalCode")).Select(contact => contact.ContactValue));
-            donation.Country = JoinContactValues(contacts.Where(contact => IsContactType(contact, "Country")).Select(contact => contact.ContactValue));
-            donation.Email = JoinContactValues(contacts.Where(contact => IsContactType(contact, "Email")).Select(contact => contact.ContactValue));
-            donation.PhoneFixed = JoinContactValues(contacts.Where(contact => IsContactType(contact, "HomePhone")).Select(contact => contact.ContactValue));
-            donation.PhoneMobile = JoinContactValues(contacts.Where(contact => IsContactType(contact, "MobilePhone")).Select(contact => contact.ContactValue));
+            ApplyContacts(donation, contacts);
+        }
+    }
 
-            if (!donation.IsSoftCredit && _identityResolver.IsThirdPartySoftCredit(new DonorIdentityInput(
-                    donation.Fund ?? string.Empty,
-                    donation.AccountName,
-                    donation.SoftCreditName,
-                    donation.Addressee,
-                    donation.IsAnonymous)))
-            {
-                donation.Address = string.Empty;
-                donation.City = string.Empty;
-                donation.State = string.Empty;
-                donation.PostalCode = string.Empty;
-                donation.Country = string.Empty;
-            }
+    public bool TryHydrate(IEnumerable<DonationRecord> donations)
+    {
+        var rows = donations.ToList();
+        var generation = _cacheInvalidationVersion.DonorContacts;
+        var cached = new Dictionary<long, IReadOnlyList<DonorContactRecord>>();
+        foreach (var donorId in rows.Select(row => row.DonorId).Where(id => id > 0).Distinct())
+        {
+            if (!_donorContactCache.TryGet(donorId, generation, out var contacts)) return false;
+            cached.Add(donorId, contacts);
+        }
+        foreach (var row in rows)
+        {
+            if (cached.TryGetValue(row.DonorId, out var contacts)) ApplyContacts(row, contacts);
+        }
+        return generation == _cacheInvalidationVersion.DonorContacts;
+    }
+
+    private void ApplyContacts(DonationRecord donation, IReadOnlyList<DonorContactRecord> contacts)
+    {
+        donation.Address = JoinContactValues(contacts.Where(contact => IsContactType(contact, "AddressLine1")).Select(contact => contact.ContactValue));
+        donation.City = JoinContactValues(contacts.Where(contact => IsContactType(contact, "City")).Select(contact => contact.ContactValue));
+        donation.State = JoinContactValues(contacts.Where(contact => IsContactType(contact, "State")).Select(contact => contact.ContactValue));
+        donation.PostalCode = JoinContactValues(contacts.Where(contact => IsContactType(contact, "PostalCode")).Select(contact => contact.ContactValue));
+        donation.Country = JoinContactValues(contacts.Where(contact => IsContactType(contact, "Country")).Select(contact => contact.ContactValue));
+        donation.Email = JoinContactValues(contacts.Where(contact => IsContactType(contact, "Email")).Select(contact => contact.ContactValue));
+        donation.PhoneFixed = JoinContactValues(contacts.Where(contact => IsContactType(contact, "HomePhone")).Select(contact => contact.ContactValue));
+        donation.PhoneMobile = JoinContactValues(contacts.Where(contact => IsContactType(contact, "MobilePhone")).Select(contact => contact.ContactValue));
+
+        if (!donation.IsSoftCredit && _identityResolver.IsThirdPartySoftCredit(new DonorIdentityInput(
+                donation.Fund ?? string.Empty,
+                donation.AccountName,
+                donation.SoftCreditName,
+                donation.Addressee,
+                donation.IsAnonymous)))
+        {
+            donation.Address = string.Empty;
+            donation.City = string.Empty;
+            donation.State = string.Empty;
+            donation.PostalCode = string.Empty;
+            donation.Country = string.Empty;
         }
     }
 
