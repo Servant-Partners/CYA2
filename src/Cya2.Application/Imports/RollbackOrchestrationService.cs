@@ -13,6 +13,7 @@ public sealed class RollbackOrchestrationService : IRollbackService
     private readonly IAdminAuthorizationContext _adminAuthorizationContext;
     private readonly IAuditEventService _auditEvents;
     private readonly ILogger<RollbackOrchestrationService> _logger;
+    private readonly ICacheDiagnostics? _diagnostics;
 
     public RollbackOrchestrationService(
         IRollbackRepository repository,
@@ -20,7 +21,8 @@ public sealed class RollbackOrchestrationService : IRollbackService
         IImportCacheInvalidator cacheInvalidator,
         IAdminAuthorizationContext adminAuthorizationContext,
         IAuditEventService auditEvents,
-        ILogger<RollbackOrchestrationService> logger)
+        ILogger<RollbackOrchestrationService> logger,
+        ICacheDiagnostics? diagnostics = null)
     {
         _repository = repository;
         _executor = executor;
@@ -28,6 +30,7 @@ public sealed class RollbackOrchestrationService : IRollbackService
         _adminAuthorizationContext = adminAuthorizationContext;
         _auditEvents = auditEvents;
         _logger = logger;
+        _diagnostics = diagnostics;
     }
 
     public async Task<RollbackResult> ExecuteRollbackAsync(string target, CancellationToken cancellationToken = default)
@@ -81,6 +84,8 @@ public sealed class RollbackOrchestrationService : IRollbackService
             _logger.LogWarning("Rollback terminal audit delivery failed.");
         }
 
+        if (result.Success || result.ChangesCommitted || result.OutcomeUnknown)
+            _diagnostics.LogSnapshotSafely(CacheDiagnosticsEvent.RollbackCompleted, _logger);
         return result;
     }
 

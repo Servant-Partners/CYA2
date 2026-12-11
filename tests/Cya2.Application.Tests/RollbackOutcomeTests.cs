@@ -8,6 +8,27 @@ namespace Cya2.Application.Tests;
 
 public sealed class RollbackOutcomeTests
 {
+    [Fact]
+    public async Task CommittedRollback_RecordsCompletionSnapshot()
+    {
+        var diagnostics = new RecordingDiagnostics();
+        var service = new RollbackOrchestrationService(new Repository(), new Executor(), new Invalidator(), new Admin(), new Audit(),
+            NullLogger<RollbackOrchestrationService>.Instance, diagnostics);
+        var result = await service.ExecuteRollbackAsync("donations");
+        Assert.True(result.Success);
+        Assert.Equal([CacheDiagnosticsEvent.RollbackCompleted], diagnostics.Events);
+    }
+
+    [Fact]
+    public async Task DiagnosticsFailure_DoesNotChangeCommittedRollbackOutcome()
+    {
+        var service = new RollbackOrchestrationService(new Repository(), new Executor(), new Invalidator(), new Admin(), new Audit(),
+            NullLogger<RollbackOrchestrationService>.Instance, new ThrowingDiagnostics());
+        var result = await service.ExecuteRollbackAsync("donations");
+        Assert.True(result.Success);
+        Assert.True(result.ChangesCommitted);
+    }
+
     [Theory]
     [InlineData(true, false, AuditOutcomes.Unknown)]
     [InlineData(false, true, AuditOutcomes.Cancelled)]
@@ -18,6 +39,15 @@ public sealed class RollbackOutcomeTests
         await Service(executor, new Invalidator(), audit).ExecuteRollbackAsync("both");
         Assert.False(executor.AccountingCalled);
         Assert.Equal(outcome, audit.Outcome);
+    }
+    private sealed class RecordingDiagnostics : ICacheDiagnostics
+    {
+        public List<CacheDiagnosticsEvent> Events { get; } = [];
+        public void LogSnapshot(CacheDiagnosticsEvent reason) => Events.Add(reason);
+    }
+    private sealed class ThrowingDiagnostics : ICacheDiagnostics
+    {
+        public void LogSnapshot(CacheDiagnosticsEvent reason) => throw new InvalidOperationException("synthetic sensitive value");
     }
 
     [Fact]

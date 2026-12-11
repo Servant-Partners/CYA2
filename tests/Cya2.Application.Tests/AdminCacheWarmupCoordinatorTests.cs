@@ -9,6 +9,20 @@ namespace Cya2.Application.Tests;
 public sealed class AdminCacheWarmupCoordinatorTests
 {
     [Fact]
+    public async Task SuccessfulRebuild_RecordsCompletionSnapshot()
+    {
+        var rebuild = new BlockingCacheRebuildService();
+        var diagnostics = new RecordingDiagnostics();
+        using var coordinator = new AdminCacheWarmupCoordinator(new RebuildScopeFactory(rebuild), NullLogger<AdminCacheWarmupCoordinator>.Instance, diagnostics: diagnostics);
+        coordinator.QueueWarmup();
+        await rebuild.FirstRebuildStarted.Task;
+        Assert.Empty(diagnostics.Events);
+        rebuild.ReleaseFirstRebuild();
+        await coordinator.WaitForWarmupAsync();
+        Assert.Equal([CacheDiagnosticsEvent.RebuildCompleted], diagnostics.Events);
+    }
+
+    [Fact]
     public async Task QueueWarmup_DuringActiveRebuild_RunsOneFollowUpWithRequestedSummaryWarming()
     {
         var rebuild = new BlockingCacheRebuildService();
@@ -112,5 +126,11 @@ public sealed class AdminCacheWarmupCoordinatorTests
     {
         public object? GetService(Type serviceType)
             => serviceType == typeof(ICacheRebuildService) ? rebuildService : null;
+    }
+
+    private sealed class RecordingDiagnostics : ICacheDiagnostics
+    {
+        public List<CacheDiagnosticsEvent> Events { get; } = [];
+        public void LogSnapshot(CacheDiagnosticsEvent reason) => Events.Add(reason);
     }
 }

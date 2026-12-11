@@ -629,6 +629,9 @@ private bool ControlsDisabled => !RendererInfo.IsInteractive || isHomeInitializi
 private bool initialInteractiveWorkStarted;
 private long initialDataVersion;
 private PersistingComponentStateSubscription persistenceSubscription;
+private const string PrerenderReadyKey = "Home.InitialSummaryReady";
+private Task? homeInitialization;
+private bool deferInitialRender;
 private bool homeLoadFailed;
 private string? failedAccountSelection;
 private bool customSummaryLoadFailed;
@@ -674,6 +677,7 @@ private sealed class DatePresetOption
 
     public void Dispose()
     {
+        if (isDisposed) return;
         isDisposed = true;
         persistenceSubscription.Dispose();
         homeCancellation.Cancel();
@@ -740,10 +744,34 @@ private bool showMissingGiftDialog;
         }
     }
 
-    protected override async Task OnInitializedAsync()
+    public override async Task SetParametersAsync(ParameterView parameters)
+    {
+        if (isDisposed) return;
+        var embedded = parameters.TryGetValue<bool>(nameof(EmbedMode), out var value) ? value : EmbedMode;
+        if (homeInitialization is null && RendererInfo.IsInteractive && !embedded
+            && PersistentState.TryTakeFromJson<bool>(PrerenderReadyKey, out var ready) && ready)
+            deferInitialRender = true;
+
+        if (deferInitialRender && homeInitialization?.IsCompleted != true)
+        {
+            // Keep the prerendered DOM until fresh authorization and cache reads complete.
+            var snapshot = ParameterView.FromDictionary(new Dictionary<string, object?>(parameters.ToDictionary()));
+            snapshot.SetParameterProperties(this);
+            await OnInitializedAsync();
+            if (isDisposed) return;
+            await base.SetParametersAsync(snapshot);
+            return;
+        }
+
+        await base.SetParametersAsync(parameters);
+    }
+
+    protected override Task OnInitializedAsync() => homeInitialization ??= InitializeAndRegisterAsync();
+
+    private async Task InitializeAndRegisterAsync()
     {
         await InitializeHomeAsync();
-        if (!EmbedMode)
+        if (!EmbedMode && !isDisposed)
         {
             persistenceSubscription = PersistentState.RegisterOnPersisting(PersistInitialStateAsync, InteractiveServer);
         }
@@ -764,21 +792,9 @@ private bool showMissingGiftDialog;
     private Task PersistInitialStateAsync()
     {
         if (isHomeInitialized && !homeLoadFailed && initialDataVersion == CacheInvalidationVersion.Current
-            && dashboardData.UserAccounts.FirstOrDefault(account => account.SelectionKey == selectedAccount) is { } account)
+            && dashboardData.UserAccounts.Any(account => account.SelectionKey == selectedAccount))
         {
-            PersistentState.PersistAsJson(HomePrerenderState.Key, new HomePrerenderState
-            {
-                UserId = cachedUserId,
-                AccountId = account.AccountId,
-                SelectedAccount = selectedAccount,
-                DataVersion = initialDataVersion,
-                StartDate = customStartDate,
-                EndDate = customEndDate,
-                Preset = visualizationSelectedPreset,
-                Dashboard = dashboardData,
-                CustomSummary = customSummary,
-                CustomSummaryLoadFailed = customSummaryLoadFailed
-            });
+            PersistentState.PersistAsJson(PrerenderReadyKey, true);
         }
 
         return Task.CompletedTask;
@@ -847,25 +863,8 @@ private bool showMissingGiftDialog;
                 ? SessionUserStateService.SelectedAccountFund
                 : SessionUserStateService.DefaultAccountFund;
 
-            HomePrerenderState? restoredState = null;
-            if (!EmbedMode && PersistentState.TryTakeFromJson<HomePrerenderState>(HomePrerenderState.Key, out var savedState)
-                && savedState is not null
-                && savedState.Matches(cachedUserId, requestedFund, initialDataVersion, customStartDate, customEndDate, visualizationSelectedPreset))
-            {
-                restoredState = savedState;
-                dashboardData = savedState.Dashboard;
-                customSummary = savedState.CustomSummary;
-                customSummaryLoadFailed = savedState.CustomSummaryLoadFailed;
-                selectedAccount = savedState.SelectedAccount;
-                isInternUser = dashboardData.IsInternUser;
-                canSearchAccounts = dashboardData.CanSearchAccounts;
-                RefreshSelectedAccountMode();
-                isCustomSummaryLoading = false;
-                isLoading = false;
-                isAccountDataLoading = false;
-            }
-
             var homeAuthorization = await HomeAuthorizationService.AuthorizeAsync(cachedUserId, requestedFund);
+            if (isDisposed) return;
             if (!homeAuthorization.IsAuthorized || homeAuthorization.SelectedAccount is null)
             {
                 dashboardData = new();
@@ -878,16 +877,8 @@ private bool showMissingGiftDialog;
             requestedFund = string.IsNullOrWhiteSpace(homeAuthorization.SelectedAccount.InternName)
                 ? homeAuthorization.SelectedAccount.Fund
                 : homeAuthorization.SelectedAccount.InternName;
-            var reusePrerenderedData = restoredState is not null
-                && restoredState.AccountId == homeAuthorization.SelectedAccount.AccountId
-                && string.Equals(restoredState.SelectedAccount, requestedFund, StringComparison.Ordinal)
-                && restoredState.DataVersion == CacheInvalidationVersion.Current;
-            if (!reusePrerenderedData)
-            {
-                isLoading = true;
-                isAccountDataLoading = true;
-                dashboardData = await DashboardService.GetDashboardSummaryDataAsync(requestedFund, cachedUserId);
-            }
+            dashboardData = await DashboardService.GetDashboardSummaryDataAsync(requestedFund, cachedUserId);
+            if (isDisposed) return;
             isInternUser = dashboardData.IsInternUser;
             canSearchAccounts = dashboardData.CanSearchAccounts;
             isAdminUser = homeAuthorization.Context?.IsAdminOrViewer == true && !homeAuthorization.Context.IsViewer;
@@ -902,10 +893,8 @@ private bool showMissingGiftDialog;
             SessionUserStateService.SelectedAccountFund = selectedAccount;
             SessionUserStateService.DefaultAccountFund = defaultFundFromDto;
             RefreshSelectedAccountMode();
-            if (!reusePrerenderedData)
-            {
-                await LoadCustomSummaryAsync();
-            }
+            await LoadCustomSummaryAsync();
+            if (isDisposed) return;
             // Logger.LogInformation("Home init phase=state-prepared elapsedMs={ElapsedMs} selectedAccount={SelectedAccount}", initSw.ElapsedMilliseconds, selectedAccount);
 
             if (!string.IsNullOrWhiteSpace(cachedUserId) && !string.IsNullOrWhiteSpace(selectedAccount))
@@ -939,7 +928,8 @@ private bool showMissingGiftDialog;
                 componentInstanceId,
                 EmbedMode,
                 initializationStopwatch.ElapsedMilliseconds);
-            await InvokeAsync(StateHasChanged);
+            if (!isDisposed)
+                await InvokeAsync(StateHasChanged);
         }
     }
 

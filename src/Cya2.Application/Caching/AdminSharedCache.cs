@@ -4,7 +4,7 @@ using Cya2.Core.Entities;
 
 namespace Cya2.Application.Services;
 
-public sealed class AdminSharedCache : IAdminSharedCache
+public sealed class AdminSharedCache : IAdminSharedCache, ICacheDiagnosticsSource
 {
     private const int MaxOverviewEntries = 4;
     private readonly object _sync = new();
@@ -13,6 +13,16 @@ public sealed class AdminSharedCache : IAdminSharedCache
     private IReadOnlyList<Account>? _accounts;
     private IReadOnlyList<SubAccount>? _subAccounts;
     private IReadOnlyList<AdminUserDto>? _staff;
+
+    public CacheSizeSnapshot GetSizeSnapshot()
+    {
+        lock (_sync)
+        {
+            var entries = _overviews.Count + (_accounts is null ? 0 : 1) + (_subAccounts is null ? 0 : 1) + (_staff is null ? 0 : 1);
+            var rows = _overviews.Values.Sum(value => (long)value.Count) + (_accounts?.Count ?? 0) + (_subAccounts?.Count ?? 0) + (_staff?.Count ?? 0);
+            return new("admin-shared", entries, rows);
+        }
+    }
 
     public bool TryGetAccounts(long generation, out IReadOnlyList<Account> accounts)
     {

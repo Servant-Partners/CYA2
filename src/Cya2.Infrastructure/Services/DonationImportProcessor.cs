@@ -8,6 +8,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Cya2.Application.Interfaces;
 using Cya2.Application.Diagnostics;
+using Cya2.Application.Services;
 using Cya2.Core.DTOs;
 using Cya2.Core.Interfaces;
 using Cya2.Core.Services;
@@ -24,6 +25,7 @@ namespace Cya2.Infrastructure.Services
         private readonly IDonationRepository _donationRepository;
         private readonly IImportCacheInvalidator _cacheInvalidator;
         private readonly IDonationWorkbookReader _workbookReader;
+        private readonly ICacheDiagnostics? _diagnostics;
 
         public string ImportType => "donations";
 
@@ -35,13 +37,15 @@ namespace Cya2.Infrastructure.Services
             IImportCacheInvalidator cacheInvalidator,
             DonorFrequencyService frequencyService,
             DonorIdentityResolver identityResolver,
-            IDonationWorkbookReader? workbookReader = null)
+            IDonationWorkbookReader? workbookReader = null,
+            ICacheDiagnostics? diagnostics = null)
         {
             _logger = logger;
             _progressService = progressService;
             _donationRepository = donationRepository;
             _cacheInvalidator = cacheInvalidator;
             _workbookReader = workbookReader ?? new DonationWorkbookReader();
+            _diagnostics = diagnostics;
         }
 
         public async Task<ImportResult> ProcessAsync(Stream file, string progressId, CancellationToken cancellationToken)
@@ -153,6 +157,7 @@ namespace Cya2.Infrastructure.Services
             result.InsertedRows = persisted.Inserted;
             ImportCompletion.Notify(result, progressId, CacheDataDomains.Donations | CacheDataDomains.DonorContacts,
                 _cacheInvalidator, _progressService, _logger);
+            _diagnostics.LogSnapshotSafely(CacheDiagnosticsEvent.ImportCompleted, _logger);
             return result;
         }
     }

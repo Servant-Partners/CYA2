@@ -4,7 +4,7 @@ using Microsoft.Extensions.Logging;
 
 namespace Cya2.Application.Services;
 
-public sealed class DonationDataCache : IDonationDataCache
+public sealed class DonationDataCache : IDonationDataCache, ICacheDiagnosticsSource
 {
     private const int MaxEntries = 64;
     private const long MaxBytes = 64L * 1024 * 1024;
@@ -16,6 +16,11 @@ public sealed class DonationDataCache : IDonationDataCache
     private long _currentBytes;
 
     public DonationDataCache(ILogger<DonationDataCache> logger) => _logger = logger;
+
+    public CacheSizeSnapshot GetSizeSnapshot()
+    {
+        lock (_sync) return new("shared-donations", _entries.Count, _entries.Values.Sum(entry => (long)entry.Value.Donations.Count), _currentBytes);
+    }
 
     public async Task<DonationDataCacheEntry> GetOrCreateAsync(
         DonationDataCacheKey key,
@@ -162,7 +167,7 @@ public sealed class DonationDataCache : IDonationDataCache
     }
 }
 
-public sealed class AccountingDataCache : IAccountingDataCache
+public sealed class AccountingDataCache : IAccountingDataCache, ICacheDiagnosticsSource
 {
     private const int MaxEntries = 64;
     private const long MaxBytes = 64L * 1024 * 1024;
@@ -174,6 +179,11 @@ public sealed class AccountingDataCache : IAccountingDataCache
     private long _currentBytes;
 
     public AccountingDataCache(ILogger<AccountingDataCache> logger) => _logger = logger;
+
+    public CacheSizeSnapshot GetSizeSnapshot()
+    {
+        lock (_sync) return new("shared-accounting", _entries.Count, _entries.Values.Sum(entry => (long)entry.Value.Transactions.Count), _currentBytes);
+    }
 
     public async Task<AccountingDataCacheEntry> GetOrCreateAsync(
         AccountingDataCacheKey key,

@@ -20,6 +20,21 @@ jobs:
           global-json-file: global.json
       - name: Verify Docker
         run: docker info
+      - name: Pull MySQL test image
+        shell: bash
+        run: |
+          # Keep this image in sync with MySqlFixture.cs.
+          for attempt in 1 2 3; do
+            echo "Pulling MySQL test image (attempt $attempt of 3)"
+            if timeout 3m docker pull mysql:8.4.11; then
+              exit 0
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "MySQL image pull failed after 3 attempts." >&2
+              exit 1
+            fi
+            sleep $((attempt * 10))
+          done
       - name: Run disposable MySQL integration tests
         run: dotnet test tests/Cya2.Database.Tests/Cya2.Database.Tests.csproj --configuration Release --logger "trx;LogFileName=mysql-tests.trx" --results-directory TestResults
       - name: Verify MySQL tests executed

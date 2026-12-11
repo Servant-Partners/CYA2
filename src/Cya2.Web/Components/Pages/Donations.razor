@@ -551,12 +551,14 @@
             var range = new Cya2.Core.ValueObjects.DateRange(dateRangeState.StartDate, dateRangeState.EndDate);
             var source = RendererInfo.IsInteractive ? "handoff" : "cache-probe";
             MarkLoadPhase("data-read-started");
+            Task<DonationDataDto?> ReadCachedDataAsync(string selection) => DonationService is ICachedDonationService cached
+                ? cached.TryGetCachedDonationDataAsync(selection, subAccountValue, range, userId)
+                : Task.FromResult<DonationDataDto?>(null);
             var dto = RendererInfo.IsInteractive
                 ? await ReportingPrerenderState<DonationDataDto>.TryRestoreAsync(PersistentState, PrerenderKey,
-                    AuthorizationService, CacheVersions, OverflowWarmup, PageLogger, userId, passedAccount ?? string.Empty, subAccountValue, dateRangeState, TakePendingState())
-                : DonationService is ICachedDonationService cached
-                    ? await cached.TryGetCachedDonationDataAsync(passedAccount ?? string.Empty, subAccountValue, range, userId)
-                    : null;
+                    AuthorizationService, CacheVersions, OverflowWarmup, PageLogger, userId, passedAccount ?? string.Empty, subAccountValue, dateRangeState,
+                    ReadCachedDataAsync, TakePendingState())
+                : await ReadCachedDataAsync(passedAccount ?? string.Empty);
             if (!RendererInfo.IsInteractive && (dto is null || version != CacheVersions.Current))
             {
                 deferToInteractive = true;
@@ -579,7 +581,7 @@
                 source, dto.Donations?.Count, System.Diagnostics.Stopwatch.GetElapsedTime(loadStarted).TotalMilliseconds);
 
             if (!RendererInfo.IsInteractive && dto.UserAccounts.FirstOrDefault(account => account.SelectionKey == dto.SelectedAccount) is { } renderedAccount)
-                prerenderState = ReportingPrerenderState<DonationDataDto>.Capture(dto, userId, renderedAccount,
+                prerenderState = ReportingPrerenderState<DonationDataDto>.Capture(userId, renderedAccount,
                     passedAccount ?? string.Empty, subAccountValue, dateRangeState, version, dto.CanSearchAccounts);
 
             var dtoUserAccounts = dto.UserAccounts ?? new List<AccountOptionDto>();

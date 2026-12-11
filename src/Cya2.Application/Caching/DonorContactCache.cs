@@ -3,10 +3,15 @@ using Cya2.Core.ReadModels;
 
 namespace Cya2.Application.Services;
 
-public sealed class DonorContactCache : IDonorContactCache
+public sealed class DonorContactCache : IDonorContactCache, ICacheDiagnosticsSource
 {
     private readonly object _sync = new();
     private readonly Dictionary<ContactKey, IReadOnlyList<DonorContactRecord>> _entries = new();
+
+    public CacheSizeSnapshot GetSizeSnapshot()
+    {
+        lock (_sync) return new("donor-contacts", _entries.Count, _entries.Values.Sum(rows => (long)rows.Count));
+    }
 
     public bool TryGet(long donorId, long generation, out IReadOnlyList<DonorContactRecord> contacts)
     {

@@ -3,13 +3,18 @@ using Cya2.Application.Interfaces;
 
 namespace Cya2.Application.Services;
 
-public sealed class MissingGiftCache : IMissingGiftCache
+public sealed class MissingGiftCache : IMissingGiftCache, ICacheDiagnosticsSource
 {
     private const int MaxEntries = 256;
     private readonly object _sync = new();
     private readonly Dictionary<MissingGiftKey, List<DonorSummaryDto>> _entries = new();
     private readonly LinkedList<MissingGiftKey> _lru = new();
     private readonly Dictionary<MissingGiftKey, LinkedListNode<MissingGiftKey>> _nodes = new();
+
+    public CacheSizeSnapshot GetSizeSnapshot()
+    {
+        lock (_sync) return new("missing-gifts", _entries.Count, _entries.Values.Sum(rows => (long)rows.Count));
+    }
 
     public bool TryGet(int accountId, string fund, DateTime startDate, DateTime endDate, long donationsGeneration, long donorContactsGeneration, long authorizationGeneration, out List<DonorSummaryDto> data)
     {

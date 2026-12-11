@@ -14,17 +14,20 @@ public sealed class AdminCacheWarmupCoordinator : IAdminCacheWarmupCoordinator, 
     private bool _followUpWarmSummaries;
     private bool _disposed;
     private readonly ICacheInvalidationVersion? _versions;
+    private readonly ICacheDiagnostics? _diagnostics;
     private long _runningGeneration;
     private bool _runningWarmSummaries;
 
     public AdminCacheWarmupCoordinator(
         IServiceScopeFactory scopeFactory,
         ILogger<AdminCacheWarmupCoordinator> logger,
-        ICacheInvalidationVersion? versions = null)
+        ICacheInvalidationVersion? versions = null,
+        ICacheDiagnostics? diagnostics = null)
     {
         _scopeFactory = scopeFactory;
         _logger = logger;
         _versions = versions;
+        _diagnostics = diagnostics;
     }
 
     public void QueueWarmup(bool warmSummaries = true)
@@ -99,6 +102,7 @@ public sealed class AdminCacheWarmupCoordinator : IAdminCacheWarmupCoordinator, 
             _logger.LogInformation(
                 "CACHE CREATION COMPLETED: central derived-cache rebuild completed; summaryWarming={SummaryWarming}. Bulk source rows are not retained in shared fact caches.",
                 warmSummaries);
+            _diagnostics.LogSnapshotSafely(CacheDiagnosticsEvent.RebuildCompleted, _logger);
         }
         catch (Exception ex)
         {

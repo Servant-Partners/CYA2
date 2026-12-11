@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Cya2.Application.Interfaces;
+using Cya2.Application.Services;
 using Cya2.Core.DTOs;
 using Cya2.Core.Imports;
 using Cya2.Core.Interfaces;
@@ -17,6 +18,42 @@ public sealed class ImportValidationTests
 {
     private static readonly string[] DonationHeaders = ["Gift Date", "Name", "Gift Payment Type", "Gift Type", "Fund Split Amount", "Fund Notes", "Soft Credit Recipient Name", "Preferred Address Line 1", "Preferred City", "Preferred State", "Preferred ZIP", "Preferred Country", "Personal Email Number", "Home Phone Number", "Personal Mobile Phone Number", "Gift Is Anonymous", "Gift Import ID", "Primary Addressee", "Honor/Memorial Name", "Constituent ID", "Soft Credit Recipient ID", "Tribute System Record ID"];
     private static readonly string[] AccountingHeaders = ["Class", "Date", "Num", "Amount", "Account #", "Account", "Type"];
+
+    [Theory]
+    [InlineData("donations")]
+    [InlineData("accounting")]
+    public async Task CommittedImport_RecordsCompletionSnapshot(string kind)
+    {
+        var diagnostics = new RecordingDiagnostics();
+        using var workbook = Workbook(kind);
+        var result = await Processor(kind, new Repository(), new Invalidator(), diagnostics: diagnostics).ProcessAsync(workbook, "test", default);
+        Assert.True(result.PublicationCommitted);
+        Assert.Equal([CacheDiagnosticsEvent.ImportCompleted], diagnostics.Events);
+    }
+
+    [Theory]
+    [InlineData("donations")]
+    [InlineData("accounting")]
+    public async Task DiagnosticsFailure_DoesNotChangeCommittedImportOutcome(string kind)
+    {
+        using var workbook = Workbook(kind);
+        var result = await Processor(kind, new Repository(), new Invalidator(), diagnostics: new ThrowingDiagnostics()).ProcessAsync(workbook, "test", default);
+        Assert.True(result.PublicationCommitted);
+        Assert.Empty(result.Errors);
+    }
+
+    [Theory]
+    [InlineData("donations")]
+    [InlineData("accounting")]
+    public async Task RejectedImport_DoesNotRecordCompletionSnapshot(string kind)
+    {
+        var diagnostics = new RecordingDiagnostics();
+        using var workbook = Workbook(kind, invalid: true);
+        var result = await Processor(kind, new Repository(), new Invalidator(), diagnostics: diagnostics).ProcessAsync(workbook, "test", default);
+        Assert.False(result.PublicationCommitted);
+        Assert.NotEmpty(result.Errors);
+        Assert.Empty(diagnostics.Events);
+    }
 
     [Fact]
     public async Task ConstituentColumnIsRequiredButBlankValuesAreAllowed()
@@ -415,7 +452,8 @@ public sealed class ImportValidationTests
 
     private static void AssertContactEvidence(IReadOnlyList<CanonicalDonationWriteModel> rows)
     {
-        var direct = Assert.IsType<NormalizedDonation>(JsonSerializer.Deserialize<NormalizedDonation>(rows[0].SourceEvidenceJson));
+        var directEvidence = Assert.IsType<string>(rows[0].SourceEvidenceJson);
+        var direct = Assert.IsType<NormalizedDonation>(JsonSerializer.Deserialize<NormalizedDonation>(directEvidence));
         Assert.False(direct.IsSoftCredit);
         Assert.False(direct.IsThirdPartySoftCredit);
         Assert.Equal(new[]
@@ -426,18 +464,30 @@ public sealed class ImportValidationTests
         }, direct.Contacts);
         Assert.Equal(new DonationAddress("1 Synthetic Street", null, null, null, null), Assert.Single(direct.Addresses));
 
-        var intermediary = Assert.IsType<NormalizedDonation>(JsonSerializer.Deserialize<NormalizedDonation>(rows[1].SourceEvidenceJson));
+        var intermediaryEvidence = Assert.IsType<string>(rows[1].SourceEvidenceJson);
+        var intermediary = Assert.IsType<NormalizedDonation>(JsonSerializer.Deserialize<NormalizedDonation>(intermediaryEvidence));
         Assert.True(intermediary.IsSoftCredit || intermediary.IsThirdPartySoftCredit);
         Assert.Empty(intermediary.Contacts);
         Assert.Empty(intermediary.Addresses);
     }
 
-    private static IImportProcessor Processor(string kind, Repository repository, Invalidator cache, Progress? progress = null)
+    private static IImportProcessor Processor(string kind, Repository repository, Invalidator cache, Progress? progress = null, ICacheDiagnostics? diagnostics = null)
     {
         var config = new ConfigurationBuilder().Build();
         return kind == "donations"
-            ? new DonationImportProcessor(config, NullLogger<DonationImportProcessor>.Instance, progress ?? new Progress(), repository, cache, new DonorFrequencyService(), new DonorIdentityResolver())
-            : new AccountingImportProcessor(config, NullLogger<AccountingImportProcessor>.Instance, progress ?? new Progress(), repository, cache);
+            ? new DonationImportProcessor(config, NullLogger<DonationImportProcessor>.Instance, progress ?? new Progress(), repository, cache, new DonorFrequencyService(), new DonorIdentityResolver(), diagnostics: diagnostics)
+            : new AccountingImportProcessor(config, NullLogger<AccountingImportProcessor>.Instance, progress ?? new Progress(), repository, cache, diagnostics);
+    }
+
+    private sealed class RecordingDiagnostics : ICacheDiagnostics
+    {
+        public List<CacheDiagnosticsEvent> Events { get; } = [];
+        public void LogSnapshot(CacheDiagnosticsEvent reason) => Events.Add(reason);
+    }
+
+    private sealed class ThrowingDiagnostics : ICacheDiagnostics
+    {
+        public void LogSnapshot(CacheDiagnosticsEvent reason) => throw new InvalidOperationException("synthetic sensitive value");
     }
 
     private static MemoryStream Workbook(string kind, bool invalid = false)

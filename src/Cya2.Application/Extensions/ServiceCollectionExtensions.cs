@@ -30,19 +30,20 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IUserAuthorizationService, UserAuthorizationService>();
         services.AddScoped<IAuditEventService, AuditEventService>();
         services.AddSingleton<ICacheInvalidationVersion, CacheInvalidationVersion>();
-        services.AddSingleton<IDonationDataCache, DonationDataCache>();
-        services.AddSingleton<IAccountingDataCache, AccountingDataCache>();
-        services.AddSingleton<IUserDonationDataCache, UserDonationDataCache>();
-        services.AddSingleton<IUserAccountingDataCache, UserAccountingDataCache>();
+        AddMeasuredCache<IDonationDataCache, DonationDataCache>(services);
+        AddMeasuredCache<IAccountingDataCache, AccountingDataCache>(services);
+        AddMeasuredCache<IUserDonationDataCache, UserDonationDataCache>(services);
+        AddMeasuredCache<IUserAccountingDataCache, UserAccountingDataCache>(services);
         services.AddSingleton<IUserScopedCacheInvalidator, UserScopedCacheInvalidator>();
-        services.AddSingleton<IHomeSummaryCache, HomeSummaryCache>();
-        services.AddSingleton<IAdminSharedCache, AdminSharedCache>();
+        AddMeasuredCache<IHomeSummaryCache, HomeSummaryCache>(services);
+        AddMeasuredCache<IAdminSharedCache, AdminSharedCache>(services);
         services.AddSingleton<IAccountMetadataCache, AccountMetadataCache>();
         services.AddSingleton<IFundReferenceCache, FundReferenceCache>();
         services.AddScoped<IFundReferenceService, FundReferenceService>();
-        services.AddSingleton<IDonorContactCache, DonorContactCache>();
+        AddMeasuredCache<IDonorContactCache, DonorContactCache>(services);
         services.AddScoped<IDonorContactHydrationService, DonorContactHydrationService>();
-        services.AddSingleton<IAccountBalanceCache, AccountBalanceCache>();
+        AddMeasuredCache<IAccountBalanceCache, AccountBalanceCache>(services);
+        services.AddSingleton<ICacheDiagnostics, CacheDiagnostics>();
         services.AddSingleton<IAdminCacheWarmupCoordinator, AdminCacheWarmupCoordinator>();
         services.AddScoped<ICacheRebuildService, CacheRebuildService>();
         services.AddScoped<IDonationDataCacheLoader, DonationDataCacheLoader>();
@@ -76,8 +77,8 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IDonorService, DonorService>();
         services.AddScoped<ICachedDonorPageService, CachedDonorPageService>();
         services.AddScoped<IDonorExportService, DonorExportService>();
-        services.AddSingleton<IDonorSummaryCache, DonorSummaryCache>();
-        services.AddSingleton<IMissingGiftCache, MissingGiftCache>();
+        AddMeasuredCache<IDonorSummaryCache, DonorSummaryCache>(services);
+        AddMeasuredCache<IMissingGiftCache, MissingGiftCache>(services);
 
         // Cache invalidation — clears all session caches after import or rollback
         services.AddSingleton<IImportCacheInvalidator, ImportCacheInvalidator>();
@@ -88,5 +89,14 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IRollbackService, RollbackOrchestrationService>();
 
         return services;
+    }
+
+    private static void AddMeasuredCache<TContract, TImplementation>(IServiceCollection services)
+        where TContract : class
+        where TImplementation : class, TContract, ICacheDiagnosticsSource
+    {
+        services.AddSingleton<TImplementation>();
+        services.AddSingleton<TContract>(provider => provider.GetRequiredService<TImplementation>());
+        services.AddSingleton<ICacheDiagnosticsSource>(provider => provider.GetRequiredService<TImplementation>());
     }
 }

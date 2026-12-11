@@ -2,7 +2,7 @@ using Cya2.Application.Interfaces;
 
 namespace Cya2.Application.Services;
 
-public sealed class AccountBalanceCache : IAccountBalanceCache
+public sealed class AccountBalanceCache : IAccountBalanceCache, ICacheDiagnosticsSource
 {
     private const int MaxEntries = 256;
     private readonly object _sync = new();
@@ -10,6 +10,8 @@ public sealed class AccountBalanceCache : IAccountBalanceCache
     private readonly LinkedList<BalanceKey> _lru = new();
     private readonly Dictionary<BalanceKey, LinkedListNode<BalanceKey>> _nodes = new();
     private long _generation = -1;
+
+    public CacheSizeSnapshot GetSizeSnapshot() => new("account-balances", Count);
 
     public int Count
     {

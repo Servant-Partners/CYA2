@@ -1,5 +1,4 @@
 @page "/admin"
-@implements IDisposable
 @using Microsoft.AspNetCore.Authorization
 @using static Microsoft.AspNetCore.Components.Web.RenderMode
 @using cya2.Components.Shared
@@ -36,8 +35,6 @@
 @inject IAccountImportService AccountImportService
 @inject IUserImportService UserImportService
 @inject Cya2.Application.Services.InternAccountService InternAccountService
-@inject PersistentComponentState PersistentState
-@inject ICacheInvalidationVersion CacheInvalidationVersion
 
 <RadzenStack Orientation="Orientation.Vertical" Gap="1rem" Class="rz-pt-0 rz-px-4 rz-pb-4" Style="max-width:100%; overflow-x:hidden; box-sizing:border-box;">
     @if (adminInitializationFailed)
@@ -759,8 +756,6 @@
         private bool adminDataInitialized;
         private bool adminInitializationFailed;
         private bool ControlsDisabled => !RendererInfo.IsInteractive || !adminDataInitialized || isAdminInitializing;
-        private PersistingComponentStateSubscription persistenceSubscription;
-        private AdminPrerenderState? initialState;
          private string? resolvedAdminUserId;
 
         // Sub-account properties
@@ -776,29 +771,13 @@
         private bool HasSecondaryFunds => selectedAccountId.HasValue && selectedAccountId.Value > 0 && 
                                           subAccounts.Any(sa => sa.AccountId == selectedAccountId.Value);
 
-        protected override async Task OnInitializedAsync()
-        {
-            await InitializeAdminDataAsync();
-            persistenceSubscription = PersistentState.RegisterOnPersisting(PersistInitialStateAsync, InteractiveServer);
-        }
-
-        private Task PersistInitialStateAsync()
-        {
-            if (adminDataInitialized && initialState is not null && initialState.DataVersion == CacheInvalidationVersion.Current)
-            {
-                PersistentState.PersistAsJson(AdminPrerenderState.Key, initialState);
-            }
-
-            return Task.CompletedTask;
-        }
+        protected override Task OnInitializedAsync() => InitializeAdminDataAsync();
 
         private async Task InitializeAdminDataAsync()
         {
             if (isAdminInitializing || adminDataInitialized) return;
             isAdminInitializing = true;
             adminInitializationFailed = false;
-            initialState = null;
-            var dataVersion = CacheInvalidationVersion.Current;
             try
             {
                 var authState = await AuthStateProvider.GetAuthenticationStateAsync();
@@ -821,32 +800,13 @@
                 resolvedAdminUserId = resolvedUserId;
                 SessionUserStateService.ResetForUser(resolvedUserId);
 
-                if (PersistentState.TryTakeFromJson<AdminPrerenderState>(AdminPrerenderState.Key, out var savedState)
-                    && savedState is not null
-                    && savedState.Matches(resolvedUserId, authorization.UserId, CacheInvalidationVersion.Current))
-                {
-                    initialState = savedState;
-                }
-                else
-                {
-                    var accountsTask = AdminPreloadService.GetAccountsAsync();
-                    var staffTask = AdminPreloadService.GetStaffAsync();
-                    var subAccountsTask = AdminPreloadService.GetSubAccountsAsync();
-                    await Task.WhenAll(accountsTask, staffTask, subAccountsTask);
-                    initialState = new AdminPrerenderState
-                    {
-                        UserId = resolvedUserId,
-                        AuthorizedUserId = authorization.UserId,
-                        DataVersion = dataVersion,
-                        Accounts = (await accountsTask).ToList(),
-                        Staff = (await staffTask).ToList(),
-                        SubAccounts = (await subAccountsTask).ToList()
-                    };
-                }
-
-                allAccounts = initialState.Accounts;
-                staff = initialState.Staff;
-                subAccounts = initialState.SubAccounts;
+                var accountsTask = AdminPreloadService.GetAccountsAsync();
+                var staffTask = AdminPreloadService.GetStaffAsync();
+                var subAccountsTask = AdminPreloadService.GetSubAccountsAsync();
+                await Task.WhenAll(accountsTask, staffTask, subAccountsTask);
+                allAccounts = (await accountsTask).ToList();
+                staff = (await staffTask).ToList();
+                subAccounts = (await subAccountsTask).ToList();
                 RefreshFilteredSubAccounts();
                 RefreshAccountsOptions();
 
@@ -879,8 +839,6 @@
                 isAdminInitializing = false;
             }
         }
-
-        public void Dispose() => persistenceSubscription.Dispose();
 
         private async Task<List<int>> GetUserOwnedAccountIdsAsync(int userId)
         {

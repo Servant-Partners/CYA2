@@ -42,7 +42,9 @@ public sealed class DonorsPrerenderingTests(ITestOutputHelper output)
         Assert.Contains("inert", PageRoot(html));
         Assert.Contains("disabled", Regex.Match(html, "<input(?=[^>]*aria-label=)[^>]*>").Value);
         Assert.DoesNotContain("section-loading-boundary", html);
-        Assert.Single((await fixture.PersistAsync()).State);
+        var state = Assert.Single((await fixture.PersistAsync()).State);
+        Assert.DoesNotContain("\"Data\":", Encoding.UTF8.GetString(state.Value));
+        Assert.DoesNotContain("contact@example.test", Encoding.UTF8.GetString(state.Value));
         Assert.Equal(1, fixture.Cache.Probes);
         Assert.Equal(0, fixture.Backend.Loads);
     }
@@ -87,7 +89,7 @@ public sealed class DonorsPrerenderingTests(ITestOutputHelper output)
         Assert.DoesNotContain("inert", PageRoot(await interactive.HtmlAsync()));
         Assert.Equal([42], interactive.Authorization.AccountIds);
         Assert.Equal(0, interactive.Backend.Loads);
-        Assert.Equal(1, prerender.Cache.Probes);
+        Assert.Equal(2, prerender.Cache.Probes);
     }
 
     [Theory]
@@ -151,7 +153,8 @@ public sealed class DonorsPrerenderingTests(ITestOutputHelper output)
     [InlineData(0)]
     [InlineData(50)]
     [InlineData(500)]
-    public async Task HttpResponse_PrerendersDonorsAndMeasuresProtectedPayload(int count)
+    [InlineData(1000)]
+    public async Task HttpResponse_PrerendersDonorsWithBoundedProtectedPayload(int count)
     {
         var cache = new Cached { Count = count };
         using var root = new WebAuthorizationTestHost();
@@ -169,7 +172,9 @@ public sealed class DonorsPrerenderingTests(ITestOutputHelper output)
         Assert.Contains("inert", PageRoot(html));
         Assert.Equal(count, Regex.Matches(html, ">contact@example.test<").Count);
         Assert.Equal(1, cache.Probes);
+        var startupBytes = PrerenderPayloadAssertions.FitsCircuitStart(host.Services, raw, "/donors");
         output.WriteLine($"Donors response: rows={count}, uncompressedUtf8Bytes={Encoding.UTF8.GetByteCount(raw)}");
+        output.WriteLine($"Donors circuit startup: bytes={startupBytes}");
     }
 
     private static string PageRoot(string html) => Regex.Match(html, "<div class=\"reporting-page\"[^>]*>").Value;
