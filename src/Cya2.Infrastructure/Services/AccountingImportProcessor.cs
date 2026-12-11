@@ -8,6 +8,7 @@ using Microsoft.Extensions.Logging;
 using OfficeOpenXml;
 using Cya2.Application.Interfaces;
 using Cya2.Application.Diagnostics;
+using Cya2.Application.Services;
 using Cya2.Core.DTOs;
 using Cya2.Core.Interfaces;
 using ImportResult = Cya2.Application.Interfaces.ImportResult;
@@ -21,6 +22,7 @@ namespace Cya2.Infrastructure.Services
         private readonly IImportProgressService _progressService;
         private readonly IAccountingImportRepository _repository;
         private readonly IImportCacheInvalidator _cacheInvalidator;
+        private readonly ICacheDiagnostics? _diagnostics;
 
         public string ImportType => "accounting";
 
@@ -29,13 +31,15 @@ namespace Cya2.Infrastructure.Services
             ILogger<AccountingImportProcessor> logger,
             IImportProgressService progressService,
             IAccountingImportRepository repository,
-            IImportCacheInvalidator cacheInvalidator)
+            IImportCacheInvalidator cacheInvalidator,
+            ICacheDiagnostics? diagnostics = null)
         {
             _config = config;
             _logger = logger;
             _progressService = progressService;
             _repository = repository;
             _cacheInvalidator = cacheInvalidator;
+            _diagnostics = diagnostics;
         }
 
         public async Task<ImportResult> ProcessAsync(Stream file, string progressId, CancellationToken cancellationToken)
@@ -169,6 +173,7 @@ namespace Cya2.Infrastructure.Services
             var published = await _repository.ReplaceAsync(batch, ct);
             result.InsertedRows = published.Inserted;
             ImportCompletion.Notify(result, progressId, CacheDataDomains.Accounting, _cacheInvalidator, _progressService, _logger);
+            _diagnostics.LogSnapshotSafely(CacheDiagnosticsEvent.ImportCompleted, _logger);
 
             _logger.LogInformation("Accounting import complete. Total={Total} Inserted={Inserted} Failed={Failed}", result.TotalRows, result.InsertedRows, result.FailedRows);
 

@@ -3,7 +3,7 @@ using Cya2.Application.Models;
 
 namespace Cya2.Application.Services;
 
-public sealed class UserDonationDataCache : IUserDonationDataCache
+public sealed class UserDonationDataCache : IUserDonationDataCache, ICacheDiagnosticsSource
 {
     private const int MaxKeys = 256;
     private const int MaxCoverageSegments = 3;
@@ -11,6 +11,11 @@ public sealed class UserDonationDataCache : IUserDonationDataCache
     private readonly Dictionary<UserDonationDataCacheKey, (UserDonationDataCacheEntry Entry, LinkedListNode<UserDonationDataCacheKey> Node)> _entries = new();
     private readonly LinkedList<UserDonationDataCacheKey> _lru = new();
     private readonly Dictionary<(UserDonationDataCacheKey Key, DateTime Start, DateTime End), InflightLoad> _inflight = new();
+
+    public CacheSizeSnapshot GetSizeSnapshot()
+    {
+        lock (_sync) return new("overflow-donations", _entries.Count, _entries.Values.Sum(value => (long)value.Entry.Donations.Count));
+    }
 
     public bool TryGet(UserDonationDataCacheKey key, out UserDonationDataCacheEntry entry)
     {
@@ -134,7 +139,7 @@ public sealed class UserDonationDataCache : IUserDonationDataCache
     private void RemoveCore(UserDonationDataCacheKey key) { if (_entries.Remove(key, out var value)) _lru.Remove(value.Node); }
 }
 
-public sealed class UserAccountingDataCache : IUserAccountingDataCache
+public sealed class UserAccountingDataCache : IUserAccountingDataCache, ICacheDiagnosticsSource
 {
     private const int MaxKeys = 256;
     private const int MaxCoverageSegments = 3;
@@ -142,6 +147,11 @@ public sealed class UserAccountingDataCache : IUserAccountingDataCache
     private readonly Dictionary<UserAccountingDataCacheKey, (UserAccountingDataCacheEntry Entry, LinkedListNode<UserAccountingDataCacheKey> Node)> _entries = new();
     private readonly LinkedList<UserAccountingDataCacheKey> _lru = new();
     private readonly Dictionary<(UserAccountingDataCacheKey Key, DateTime Start, DateTime End), InflightLoad> _inflight = new();
+
+    public CacheSizeSnapshot GetSizeSnapshot()
+    {
+        lock (_sync) return new("overflow-accounting", _entries.Count, _entries.Values.Sum(value => (long)value.Entry.Transactions.Count));
+    }
 
     public bool TryGet(UserAccountingDataCacheKey key, out UserAccountingDataCacheEntry entry)
     {

@@ -26,6 +26,7 @@ public static class HostServiceCollectionExtensions
         services.AddScoped<PageLoadCorrelationContext>();
         services.AddScoped<CircuitHandler, PageLoadCircuitHandler>();
         services.AddHostedService<Cya2.Infrastructure.Services.CacheDataVersionMonitorService>();
+        services.AddHostedService<CacheDiagnosticsMonitor>();
         services.AddHttpClient();
         services.AddSingleton<IDatabaseGuard, Cya2.Infrastructure.Services.DatabaseGuardAdapter>();
         services.AddSingleton<ImportProgressService>();

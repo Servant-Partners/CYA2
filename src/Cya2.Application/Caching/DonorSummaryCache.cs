@@ -3,13 +3,18 @@ using Cya2.Application.Interfaces;
 
 namespace Cya2.Application.Services;
 
-public sealed class DonorSummaryCache : IDonorSummaryCache
+public sealed class DonorSummaryCache : IDonorSummaryCache, ICacheDiagnosticsSource
 {
     private const int MaxEntries = 256;
     private readonly object _sync = new();
     private readonly Dictionary<SummaryKey, List<DonorSummaryDto>> _entries = new();
     private readonly LinkedList<SummaryKey> _lru = new();
     private readonly Dictionary<SummaryKey, LinkedListNode<SummaryKey>> _nodes = new();
+
+    public CacheSizeSnapshot GetSizeSnapshot()
+    {
+        lock (_sync) return new("donor-summaries", _entries.Count, _entries.Values.Sum(rows => (long)rows.Count));
+    }
 
     public bool TryGet(string scope, DateTime startDate, DateTime endDate, long donationsGeneration, long donorContactsGeneration, long authorizationGeneration, out List<DonorSummaryDto> data)
     {

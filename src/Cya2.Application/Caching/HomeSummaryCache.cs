@@ -4,7 +4,7 @@ using Microsoft.Extensions.Logging;
 
 namespace Cya2.Application.Services;
 
-public sealed class HomeSummaryCache : IHomeSummaryCache
+public sealed class HomeSummaryCache : IHomeSummaryCache, ICacheDiagnosticsSource
 {
     private const int MaxEntries = 256;
     private readonly object _sync = new();
@@ -14,6 +14,8 @@ public sealed class HomeSummaryCache : IHomeSummaryCache
     private readonly ILogger<HomeSummaryCache> _logger;
 
     public HomeSummaryCache(ILogger<HomeSummaryCache> logger) => _logger = logger;
+
+    public CacheSizeSnapshot GetSizeSnapshot() => new("home-summary", Count);
 
     public int Count
     {

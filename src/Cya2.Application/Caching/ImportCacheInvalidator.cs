@@ -25,6 +25,7 @@ public sealed class ImportCacheInvalidator : IImportCacheInvalidator
     private readonly IAdminCacheWarmupCoordinator _adminCacheWarmupCoordinator;
     private readonly ICacheInvalidationVersion _cacheInvalidationVersion;
     private readonly ILogger<ImportCacheInvalidator> _logger;
+    private readonly ICacheDiagnostics? _diagnostics;
 
     public ImportCacheInvalidator(
         IDonorSummaryCache donorCache,
@@ -41,7 +42,8 @@ public sealed class ImportCacheInvalidator : IImportCacheInvalidator
         IHomeSummaryCache homeSummaryCache,
         IAdminCacheWarmupCoordinator adminCacheWarmupCoordinator,
         ICacheInvalidationVersion cacheInvalidationVersion,
-        ILogger<ImportCacheInvalidator> logger)
+        ILogger<ImportCacheInvalidator> logger,
+        ICacheDiagnostics? diagnostics = null)
     {
         _donorCache    = donorCache;
         _missingGiftCache = missingGiftCache;
@@ -58,6 +60,7 @@ public sealed class ImportCacheInvalidator : IImportCacheInvalidator
         _adminCacheWarmupCoordinator = adminCacheWarmupCoordinator;
         _cacheInvalidationVersion = cacheInvalidationVersion;
         _logger        = logger;
+        _diagnostics = diagnostics;
     }
 
     public void InvalidateAll()
@@ -156,5 +159,6 @@ public sealed class ImportCacheInvalidator : IImportCacheInvalidator
         }
 
         _logger.LogInformation("Shared caches invalidated for domains {Domains}", domains);
+        _diagnostics.LogSnapshotSafely(CacheDiagnosticsEvent.Invalidated, _logger);
     }
 }
