@@ -115,6 +115,7 @@ public sealed class HomeDateRangeHandoffTests
     private static void Set(Home home, string name, object value) => typeof(Home).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(home, value);
     private sealed class TestRenderer(IServiceProvider services, ILoggerFactory loggerFactory) : Renderer(services, loggerFactory)
     {
+        protected override RendererInfo RendererInfo => new("HomeDateRangeTest", isInteractive: false);
         public override Dispatcher Dispatcher { get; } = Dispatcher.CreateDefault();
         public Task RenderAsync(IComponent component, ParameterView parameters) => RenderRootComponentAsync(AssignRootComponentId(component), parameters);
         protected override Task UpdateDisplayAsync(in RenderBatch renderBatch) => Task.CompletedTask;

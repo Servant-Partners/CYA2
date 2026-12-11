@@ -413,12 +413,14 @@
         var range = new Cya2.Core.ValueObjects.DateRange(dateRangeState.StartDate, dateRangeState.EndDate);
         var source = RendererInfo.IsInteractive ? "handoff" : "cache-probe";
         MarkLoadPhase("data-read-started");
+        Task<ExpenseDataDto?> ReadCachedDataAsync(string selection) => ExpenseService is ICachedExpenseService cached
+            ? cached.TryGetCachedExpenseDataAsync(selection, range, userId)
+            : Task.FromResult<ExpenseDataDto?>(null);
         var data = RendererInfo.IsInteractive
             ? await ReportingPrerenderState<ExpenseDataDto>.TryRestoreAsync(PersistentState, PrerenderKey,
-                AuthorizationService, CacheVersions, OverflowWarmup, PageLogger, userId, requestedAccount, string.Empty, dateRangeState, TakePendingState())
-            : ExpenseService is ICachedExpenseService cached
-                ? await cached.TryGetCachedExpenseDataAsync(requestedAccount, range, userId)
-                : null;
+                AuthorizationService, CacheVersions, OverflowWarmup, PageLogger, userId, requestedAccount, string.Empty, dateRangeState,
+                ReadCachedDataAsync, TakePendingState())
+            : await ReadCachedDataAsync(requestedAccount);
         if (!RendererInfo.IsInteractive && (data is null || version != CacheVersions.Current))
         {
             deferToInteractive = true;
@@ -436,7 +438,7 @@
             System.Diagnostics.Stopwatch.GetElapsedTime(loadStarted).TotalMilliseconds);
         expenseData = data;
         if (!RendererInfo.IsInteractive && data.UserAccounts.FirstOrDefault(account => account.SelectionKey == data.SelectedAccount) is { } renderedAccount)
-            prerenderState = ReportingPrerenderState<ExpenseDataDto>.Capture(data, userId, renderedAccount,
+            prerenderState = ReportingPrerenderState<ExpenseDataDto>.Capture(userId, renderedAccount,
                 requestedAccount, string.Empty, dateRangeState, version, data.CanSearchAccounts);
         return true;
     }

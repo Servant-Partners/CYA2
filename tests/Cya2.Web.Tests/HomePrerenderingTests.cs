@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Net;
 using System.Reflection;
 using System.Security.Claims;
+using System.Text;
 using System.Text.RegularExpressions;
 using Cya2.Application.DTOs;
 using Cya2.Application.Interfaces;
@@ -31,11 +32,15 @@ namespace Cya2.Web.Tests;
 public sealed class HomePrerenderingTests
 {
     [Theory]
-    [InlineData("/")]
-    [InlineData("/account-summaries")]
-    public async Task HttpResponse_ContainsRenderedSummariesAndProtectedHandoffState(string path)
+    [InlineData("/", 2)]
+    [InlineData("/account-summaries", 2)]
+    [InlineData("/", 110)]
+    [InlineData("/account-summaries", 110)]
+    [InlineData("/", 500)]
+    [InlineData("/account-summaries", 500)]
+    public async Task HttpResponse_ContainsRenderedSummariesAndBoundedHandoffState(string path, int accountCount)
     {
-        var backend = new Dashboard();
+        var backend = new Dashboard { AccountCount = accountCount };
         var authorization = new Authorization();
         var warmup = new Warmup();
         using var root = new WebAuthorizationTestHost();
@@ -61,6 +66,7 @@ public sealed class HomePrerenderingTests
         Assert.Contains("Blazor-Server-Component-State:", html);
         Assert.DoesNotContain("Home.InitialSummary", html);
         Assert.DoesNotContain("<blazor-ssr", html);
+        PrerenderPayloadAssertions.FitsCircuitStart(host.Services, html, path);
         var fontPreload = html.IndexOf("rel=\"preload\" href=\"/_content/Radzen.Blazor/fonts/MaterialSymbolsOutlined.woff2\"", StringComparison.Ordinal);
         var textFontPreload = html.IndexOf("rel=\"preload\" href=\"/_content/Radzen.Blazor/fonts/SourceSans3VF-Upright.ttf.woff2\"", StringComparison.Ordinal);
         var theme = html.IndexOf("rel=\"stylesheet\" href=\"/_content/Radzen.Blazor/css/default-base.css\"", StringComparison.Ordinal);
@@ -97,17 +103,19 @@ public sealed class HomePrerenderingTests
         Assert.Equal(1, fixture.Backend.SummaryCalls);
         Assert.Equal(0, fixture.Warmup.Calls);
         Assert.Equal(0, fixture.Donors.Calls);
-        Assert.Single((await fixture.PersistAsync()).State);
+        var state = Assert.Single((await fixture.PersistAsync()).State);
+        Assert.Equal("true", Encoding.UTF8.GetString(state.Value));
     }
 
     [Fact]
-    public async Task Handoff_ReauthorizesAndReusesSummariesWithoutReloading()
+    public async Task Handoff_ReauthorizesAndRereadsServerSideSummaries()
     {
         var backend = new Dashboard();
         await using var prerender = new Fixture(backend);
         await prerender.RenderAsync();
         var state = await prerender.PersistAsync();
         await using var interactive = new Fixture(backend);
+        interactive.SetInteractive();
         await interactive.RestoreAsync(state);
         await interactive.RenderAsync();
 
@@ -117,8 +125,8 @@ public sealed class HomePrerenderingTests
         Assert.Contains(123m.ToString("C", CultureInfo.CurrentCulture), html);
         Assert.Contains(456m.ToString("C", CultureInfo.CurrentCulture), html);
         Assert.Equal(1, interactive.Authorization.Calls);
-        Assert.Equal(1, backend.DashboardCalls);
-        Assert.Equal(1, backend.SummaryCalls);
+        Assert.Equal(2, backend.DashboardCalls);
+        Assert.Equal(2, backend.SummaryCalls);
         Assert.Equal("A", interactive.Session.SelectedAccountFund);
         Assert.Equal(new DateTime(2024, 2, 1), interactive.Session.SelectedStartDate);
         Assert.Equal(new DateTime(2024, 2, 10), interactive.Session.SelectedEndDate);
@@ -130,13 +138,14 @@ public sealed class HomePrerenderingTests
     [InlineData("range")]
     [InlineData("generation")]
     [InlineData("account-id")]
-    public async Task Handoff_ReloadsWhenItsScopeNoLongerMatches(string change)
+    public async Task Handoff_UsesTheCurrentAuthorizedScope(string change)
     {
         var backend = new Dashboard();
         await using var prerender = new Fixture(backend);
         await prerender.RenderAsync();
         var state = await prerender.PersistAsync();
         await using var interactive = new Fixture(backend, userId: change == "user" ? "2" : "1");
+        interactive.SetInteractive();
         switch (change)
         {
             case "account": interactive.Session.SelectedAccountFund = "B"; break;
@@ -161,6 +170,7 @@ public sealed class HomePrerenderingTests
         await prerender.RenderAsync();
         var state = await prerender.PersistAsync();
         await using var interactive = new Fixture(backend);
+        interactive.SetInteractive();
         interactive.Authorization.Deny = true;
         await interactive.RestoreAsync(state);
         await interactive.RenderAsync();
@@ -171,23 +181,32 @@ public sealed class HomePrerenderingTests
         Assert.Empty((await interactive.PersistAsync()).State);
     }
 
-    [Fact]
-    public async Task Handoff_KeepsSummaryVisibleWhileReauthorizing()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Handoff_DoesNotRenderWhileReauthorizingOrReadingSummaries(bool pendingSummary)
     {
         await using var prerender = new Fixture();
         await prerender.RenderAsync();
         var state = await prerender.PersistAsync();
         await using var interactive = new Fixture();
-        interactive.Authorization.Pending = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        interactive.SetInteractive();
+        var pending = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (pendingSummary) interactive.Backend.Pending = pending;
+        else interactive.Authorization.Pending = pending;
         await interactive.RestoreAsync(state);
         await interactive.BeginRenderAsync();
 
-        Assert.Contains("class=\"home-fixed-summary-grid\"", await interactive.HtmlAsync());
-        Assert.DoesNotContain("section-loading-boundary", await interactive.HtmlAsync());
-        interactive.Authorization.Pending.SetResult();
-        await interactive.WaitForRenderAsync();
-        Assert.Equal(0, interactive.Backend.DashboardCalls);
+        Assert.Empty(interactive.LoadingStates);
+        Assert.Equal(pendingSummary ? 1 : 0, interactive.Backend.DashboardCalls);
         Assert.Equal(0, interactive.Backend.SummaryCalls);
+        pending.SetResult();
+        await interactive.WaitForRenderAsync();
+        Assert.NotEmpty(interactive.LoadingStates);
+        Assert.All(interactive.LoadingStates, loading => Assert.False(loading));
+        Assert.Contains("class=\"home-fixed-summary-grid\"", await interactive.HtmlAsync());
+        Assert.Equal(1, interactive.Backend.DashboardCalls);
+        Assert.Equal(1, interactive.Backend.SummaryCalls);
     }
 
     [Fact]
@@ -259,12 +278,35 @@ public sealed class HomePrerenderingTests
         await interactive.RestoreAsync(state);
         await interactive.BeginRenderAsync(showWelcomeHeader: true);
 
-        AssertControlsDisabled(await interactive.HtmlAsync(), disabled: true);
+        Assert.Empty(interactive.LoadingStates);
+        Assert.Equal(0, interactive.Backend.DashboardCalls);
 
         interactive.Authorization.Pending.SetResult();
         await interactive.WaitForRenderAsync();
 
         AssertControlsDisabled(await interactive.HtmlAsync(), disabled: false);
+        Assert.Equal(1, interactive.Backend.DashboardCalls);
+        Assert.Equal(1, interactive.Backend.SummaryCalls);
+    }
+
+    [Fact]
+    public async Task DisposedHandoff_DoesNotRenderOrRegisterLatePersistence()
+    {
+        await using var prerender = new Fixture();
+        await prerender.RenderAsync();
+        var state = await prerender.PersistAsync();
+        await using var interactive = new Fixture();
+        interactive.SetInteractive();
+        interactive.Authorization.Pending = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        await interactive.RestoreAsync(state);
+        await interactive.BeginRenderAsync();
+
+        interactive.DisposePage();
+        interactive.Authorization.Pending.SetResult();
+        await interactive.WaitForRenderAsync();
+
+        Assert.Empty(interactive.LoadingStates);
+        Assert.Empty((await interactive.PersistAsync()).State);
         Assert.Equal(0, interactive.Backend.DashboardCalls);
         Assert.Equal(0, interactive.Backend.SummaryCalls);
     }
@@ -372,6 +414,7 @@ public sealed class HomePrerenderingTests
         public CacheInvalidationVersion Version { get; } = new();
         public Warmup Warmup { get; } = new();
         public Donors Donors { get; }
+        public IReadOnlyList<bool> LoadingStates => renderer.LoadingStates;
         public ISessionUserStateService Session => provider.GetRequiredService<ISessionUserStateService>();
         private ComponentStatePersistenceManager Persistence => provider.GetRequiredService<ComponentStatePersistenceManager>();
 
@@ -418,6 +461,7 @@ public sealed class HomePrerenderingTests
             foreach (var property in typeof(Home).GetProperties(BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)
                          .Where(property => property.IsDefined(typeof(InjectAttribute), true)))
                 property.SetValue(home, provider.GetRequiredService(property.PropertyType));
+            renderer.ObserveLoading = () => (bool)typeof(Home).GetField("isHomeInitializing", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(home)!;
             root = renderer.BeginRenderingComponent(home, ParameterView.FromDictionary(new Dictionary<string, object?>
             {
                 [nameof(Home.EmbedMode)] = embedded,
@@ -431,6 +475,7 @@ public sealed class HomePrerenderingTests
             await WaitForRenderAsync();
         }
         public Task WaitForRenderAsync() => root.QuiescenceTask;
+        public void DisposePage() => home.Dispose();
         public void SetInteractive() => renderer.Interactive = true;
         public Task InteractiveRenderAsync(bool firstRender)
         {
@@ -458,7 +503,14 @@ public sealed class HomePrerenderingTests
     private sealed class ReadinessHtmlRenderer(IServiceProvider services, ILoggerFactory loggerFactory) : StaticHtmlRenderer(services, loggerFactory)
     {
         public bool Interactive { get; set; }
+        public Func<bool>? ObserveLoading { get; set; }
+        public List<bool> LoadingStates { get; } = [];
         protected override RendererInfo RendererInfo => new("HomeTest", Interactive);
+        protected override Task UpdateDisplayAsync(in RenderBatch renderBatch)
+        {
+            if (ObserveLoading is not null) LoadingStates.Add(ObserveLoading());
+            return base.UpdateDisplayAsync(renderBatch);
+        }
     }
 
     private sealed class StateStore : IPersistentComponentStateStore
@@ -489,6 +541,7 @@ public sealed class HomePrerenderingTests
 
     private sealed class Dashboard : IFinancialDashboardService
     {
+        public int AccountCount { get; set; } = 2;
         public int DashboardCalls { get; private set; }
         public int SummaryCalls { get; private set; }
         public string LastAccount { get; private set; } = string.Empty;
@@ -506,7 +559,12 @@ public sealed class HomePrerenderingTests
                 SelectedAccount = accountFund,
                 HasAccountData = true,
                 CurrentMonth = new() { TotalDonations = 456m },
-                UserAccounts = [new() { AccountId = 1, Fund = "A", DisplayName = "Account A", IsDefault = true }, new() { AccountId = 2, Fund = "B", DisplayName = "Account B" }]
+                UserAccounts = Enumerable.Range(1, AccountCount).Select(id => new UserAccountDto
+                {
+                    AccountId = id, Fund = id == 1 ? "A" : id == 2 ? "B" : "Synthetic fund " + id,
+                    DisplayName = "Synthetic account " + id, AccountingClass = "Synthetic class " + id,
+                    AccountNumber = "123456", IsDefault = id == 1
+                }).ToList()
             };
         }
         public Task<FinancialSummaryDto> GetCustomSummaryAsync(string accountFund, DateTime startDate, DateTime endDate, string userId)

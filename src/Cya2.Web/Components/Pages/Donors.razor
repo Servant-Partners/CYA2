@@ -379,14 +379,16 @@
             var cached = RendererInfo.IsInteractive
                 ? await ReportingPrerenderState<DonorPageDataDto>.TryRestoreAsync(PersistentState, PrerenderKey,
                     AuthorizationService, CacheVersions, OverflowWarmup, PageLogger, userId, requestedAccount,
-                    "All", dateRangeState, TakePendingState(), warmOverflow: false)
+                    "All", dateRangeState,
+                    selection => CachedDonorPageService.TryGetAsync(selection, "All", GetDonorSummaryWarmupRange(), userId),
+                    TakePendingState(), warmOverflow: false)
                 : await CachedDonorPageService.TryGetAsync(requestedAccount, "All", GetDonorSummaryWarmupRange(), userId);
             if (IsPageDisposed) return;
             if (cached is not null && version == CacheVersions.Current)
             {
                 ApplyCachedPage(cached);
                 if (!RendererInfo.IsInteractive && currentAccount is not null)
-                    prerenderState = ReportingPrerenderState<DonorPageDataDto>.Capture(cached, userId, currentAccount,
+                    prerenderState = ReportingPrerenderState<DonorPageDataDto>.Capture(userId, currentAccount,
                         requestedAccount, "All", dateRangeState, version, cached.CanSearchAccounts);
                 PageLogger.LogInformation("Reporting data response: source={Source}, rows={Rows}", source, donorsInRange.Count);
                 isDonorsInitialized = true;

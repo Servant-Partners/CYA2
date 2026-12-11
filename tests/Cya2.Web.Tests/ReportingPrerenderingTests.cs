@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Globalization;
 using System.Reflection;
 using System.Security.Claims;
+using System.Text;
 using System.Text.RegularExpressions;
 using Cya2.Application.DTOs;
 using Cya2.Application.Interfaces;
@@ -61,7 +62,7 @@ public sealed class ReportingPrerenderingTests
         Assert.NotEmpty(interactive.RenderedLoadingStates);
         Assert.All(interactive.RenderedLoadingStates, loading => Assert.False(loading));
         Assert.Contains(ExpectedAmount(donations), await interactive.HtmlAsync());
-        Assert.Equal(1, backend.Probes);
+        Assert.Equal(2, backend.Probes);
         Assert.Equal(0, backend.Loads);
         Assert.Equal([42], interactive.Authorization.Accounts);
     }
@@ -123,7 +124,9 @@ public sealed class ReportingPrerenderingTests
         Assert.Equal(1, fixture.Backend.Probes);
         Assert.Equal(0, fixture.Backend.Loads);
         Assert.Equal(0, fixture.Warmup.Calls);
-        Assert.Single((await fixture.PersistAsync()).State);
+        var state = Assert.Single((await fixture.PersistAsync()).State);
+        Assert.DoesNotContain("\"Data\":", Encoding.UTF8.GetString(state.Value));
+        Assert.DoesNotContain("Example donor", Encoding.UTF8.GetString(state.Value));
     }
 
     [Theory]
@@ -153,7 +156,7 @@ public sealed class ReportingPrerenderingTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task Handoff_ReauthorizesByAccountIdAndAvoidsDuplicateDataLoads(bool donations)
+    public async Task Handoff_ReauthorizesByAccountIdAndReprobesCachedData(bool donations)
     {
         var backend = new Backend();
         await using var prerender = new Fixture(donations, backend);
@@ -173,8 +176,42 @@ public sealed class ReportingPrerenderingTests
         Assert.Equal(42, interactive.Warmup.AccountId);
         Assert.Contains(interactive.Logs.Messages, message => message.Contains("source=handoff", StringComparison.Ordinal));
         Assert.DoesNotContain(interactive.Logs.Messages, message => message.Contains("Example donor", StringComparison.Ordinal));
-        Assert.Equal(1, backend.Probes);
+        Assert.Equal(2, backend.Probes);
         Assert.Equal(0, backend.Loads);
+    }
+
+    [Theory]
+    [InlineData(true, "hit")]
+    [InlineData(false, "hit")]
+    [InlineData(true, "evicted")]
+    [InlineData(false, "evicted")]
+    [InlineData(true, "invalidated")]
+    [InlineData(false, "invalidated")]
+    public async Task Handoff_WaitsForCurrentCacheDataAndFallsBackIfUnavailable(bool donations, string result)
+    {
+        var backend = new Backend();
+        await using var prerender = new Fixture(donations, backend);
+        await prerender.RenderAsync();
+        var store = await prerender.PersistAsync();
+        backend.PendingProbe = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var interactive = new Fixture(donations, backend, interactive: true);
+        await interactive.RestoreAsync(store);
+        await interactive.BeginRenderAsync();
+
+        Assert.Equal(2, backend.Probes);
+        Assert.Empty(interactive.RenderedLoadingStates);
+        Assert.Equal(0, backend.Loads);
+        if (result == "evicted") backend.CacheHit = false;
+        if (result == "invalidated") interactive.Versions.Invalidate(CacheDataDomains.Donations);
+        backend.PendingProbe.SetResult();
+        await interactive.WaitForRenderAsync();
+
+        Assert.Equal(result == "hit" ? 0 : 1, backend.Loads);
+        Assert.Contains(ExpectedAmount(donations), await interactive.HtmlAsync());
+        Assert.NotEmpty(interactive.RenderedLoadingStates);
+        Assert.All(interactive.RenderedLoadingStates, loading => Assert.False(loading));
+        Assert.Contains(interactive.Logs.Messages, message => message.Contains(
+            result == "hit" ? "source=handoff" : "source=normal", StringComparison.Ordinal));
     }
 
     [Theory]
@@ -231,13 +268,17 @@ public sealed class ReportingPrerenderingTests
     }
 
     [Theory]
-    [InlineData("/donations", true, "en-US")]
-    [InlineData("/expenses", false, "en-US")]
-    [InlineData("/donations", true, "es-US")]
-    [InlineData("/expenses", false, "es-US")]
-    public async Task HttpResponse_ContainsCachedDataAndProtectedServerState(string path, bool donations, string culture)
+    [InlineData("/donations", true, "en-US", 1)]
+    [InlineData("/expenses", false, "en-US", 1)]
+    [InlineData("/donations", true, "es-US", 1)]
+    [InlineData("/expenses", false, "es-US", 1)]
+    [InlineData("/donations", true, "en-US", 200)]
+    [InlineData("/expenses", false, "en-US", 200)]
+    [InlineData("/donations", true, "en-US", 1000)]
+    [InlineData("/expenses", false, "en-US", 1000)]
+    public async Task HttpResponse_ContainsCachedDataAndBoundedProtectedState(string path, bool donations, string culture, int count)
     {
-        var backend = new Backend();
+        var backend = new Backend { RowCount = count };
         using var logs = new RecordingLogs();
         using var root = new WebAuthorizationTestHost();
         using var host = root.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
@@ -258,6 +299,7 @@ public sealed class ReportingPrerenderingTests
         Assert.Contains("Blazor-Server-Component-State:", html);
         Assert.DoesNotContain(donations ? "Donations.InitialData" : "Expenses.InitialData", html);
         Assert.DoesNotContain("<blazor-ssr", html);
+        PrerenderPayloadAssertions.FitsCircuitStart(host.Services, html, path);
         Assert.Equal(1, backend.Probes);
         Assert.Equal(0, backend.Loads);
         await logs.ResponseCompleted.Task.WaitAsync(TimeSpan.FromSeconds(5));
@@ -376,27 +418,35 @@ public sealed class ReportingPrerenderingTests
 
     private sealed class Backend : IDonationService, ICachedDonationService, IExpenseService, ICachedExpenseService
     {
+        public int RowCount { get; set; } = 1;
         public bool CacheHit { get; set; } = true;
         public bool Denied { get; set; }
         public int Probes { get; private set; }
         public int Loads { get; private set; }
+        public TaskCompletionSource? PendingProbe { get; set; }
         public TaskCompletionSource? PendingLoad { get; set; }
         public TaskCompletionSource LoadEntered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private static List<AccountOptionDto> Accounts => [new() { AccountId = 42, Fund = "A", DisplayName = "Example account" }];
         private DonationDataDto Donations => Denied ? new() : new()
         {
             UserAccounts = Accounts, SelectedAccount = "A", SelectedSubAccount = "All",
-            Donations = [new() { Date = DateTime.Today, DonorId = 7, Donor = "Example donor", Amount = 123.45 }]
+            Donations = Enumerable.Range(1, RowCount).Select(id => new DonationRowDto
+            {
+                Date = DateTime.Today, DonorId = id, Donor = "Example donor " + id, Amount = 123.45
+            }).ToList()
         };
         private ExpenseDataDto Expenses => Denied ? new() : new()
         {
             UserAccounts = Accounts, SelectedAccount = "A", ExpenseTotal = 123.45m,
-            ExpenseTransactions = [new() { Date = DateTime.Today, Amount = 123.45m }]
+            ExpenseTransactions = Enumerable.Range(1, RowCount).Select(id => new ExpenseTransactionDto
+            {
+                Id = id, Date = DateTime.Today, Amount = 123.45m
+            }).ToList()
         };
-        public Task<DonationDataDto?> TryGetCachedDonationDataAsync(string accountName, string? subAccountSelection, DateRange dateRange, string userId)
-        { Probes++; return Task.FromResult(CacheHit ? Donations : null); }
-        public Task<ExpenseDataDto?> TryGetCachedExpenseDataAsync(string accountName, DateRange dateRange, string userId)
-        { Probes++; return Task.FromResult(CacheHit ? Expenses : null); }
+        public async Task<DonationDataDto?> TryGetCachedDonationDataAsync(string accountName, string? subAccountSelection, DateRange dateRange, string userId)
+        { Probes++; if (PendingProbe is not null) await PendingProbe.Task; return CacheHit ? Donations : null; }
+        public async Task<ExpenseDataDto?> TryGetCachedExpenseDataAsync(string accountName, DateRange dateRange, string userId)
+        { Probes++; if (PendingProbe is not null) await PendingProbe.Task; return CacheHit ? Expenses : null; }
         public async Task<DonationDataDto> GetDonationDataAsync(string accountName, string? subAccountSelection, DateRange dateRange, string userId, bool isAdminOrViewer = false, bool forceRefresh = false)
         { Loads++; LoadEntered.TrySetResult(); if (PendingLoad is not null) await PendingLoad.Task; return Donations; }
         public async Task<ExpenseDataDto> GetExpenseDataAsync(string accountName, DateRange dateRange, string userId, bool isAdminOrViewer = false)

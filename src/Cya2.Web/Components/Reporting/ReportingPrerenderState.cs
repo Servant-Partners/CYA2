@@ -18,9 +18,8 @@ public sealed class ReportingPrerenderState<TData> where TData : class
     public DateRangePreset Preset { get; set; }
     public long DataVersion { get; set; }
     public bool CanSearchAccounts { get; set; }
-    public TData? Data { get; set; }
 
-    public static ReportingPrerenderState<TData> Capture(TData data, string userId, AccountOptionDto account,
+    public static ReportingPrerenderState<TData> Capture(string userId, AccountOptionDto account,
         string requestedAccount, string subAccount, DateRangeStateDto range, long version, bool canSearchAccounts)
         => new()
         {
@@ -42,13 +41,13 @@ public sealed class ReportingPrerenderState<TData> where TData : class
             EndDate = range.EndDate,
             Preset = range.SelectedPreset,
             DataVersion = version,
-            CanSearchAccounts = canSearchAccounts,
-            Data = data
+            CanSearchAccounts = canSearchAccounts
         };
 
     public static async Task<TData?> TryRestoreAsync(PersistentComponentState persistence, string key,
         IUserAuthorizationService authorization, ICacheInvalidationVersion versions, IUserOverflowWarmupService overflowWarmup, ILogger logger, string userId,
-        string requestedAccount, string subAccount, DateRangeStateDto range, ReportingPrerenderState<TData>? pendingState = null,
+        string requestedAccount, string subAccount, DateRangeStateDto range, Func<string, Task<TData?>> readCachedData,
+        ReportingPrerenderState<TData>? pendingState = null,
         bool warmOverflow = true)
     {
         using var timing = new LoadTiming(logger, "Reporting.Handoff");
@@ -58,7 +57,7 @@ public sealed class ReportingPrerenderState<TData> where TData : class
             timing.Mark("state-missing");
             return null;
         }
-        if (saved is null || saved.Data is null || saved.WarmupAccount is not { } warmupAccount
+        if (saved is null || saved.WarmupAccount is not { } warmupAccount
             || warmupAccount.AccountId != saved.AccountId
             || !string.Equals(saved.UserId, userId, StringComparison.Ordinal)
             || !(string.Equals(saved.RequestedAccount, requestedAccount, StringComparison.Ordinal)
@@ -82,9 +81,10 @@ public sealed class ReportingPrerenderState<TData> where TData : class
 
         if (warmOverflow)
             await overflowWarmup.WarmAsync(warmupAccount, userId, new(saved.StartDate, saved.EndDate));
-        timing.Mark(warmOverflow
-            ? saved.DataVersion == versions.Current ? "prefetch-completed-state-reused" : "prefetch-completed-state-stale"
-            : saved.DataVersion == versions.Current ? "state-reused" : "state-stale");
-        return saved.DataVersion == versions.Current ? saved.Data : null;
+        if (saved.DataVersion != versions.Current) return null;
+
+        var data = await readCachedData(saved.SelectedAccount);
+        timing.Mark(data is null ? "cache-miss" : "cache-response");
+        return saved.DataVersion == versions.Current ? data : null;
     }
 }

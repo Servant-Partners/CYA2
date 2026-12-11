@@ -2,12 +2,14 @@ using System.Net;
 using System.Globalization;
 using System.Reflection;
 using System.Security.Claims;
+using System.Net.WebSockets;
+using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using Cya2.Application.DTOs;
 using Cya2.Application.Interfaces;
 using Cya2.Application.Services;
 using Cya2.Core.Entities;
-using cya2.Components.Administration;
 using cya2.Components.Pages;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Authorization;
@@ -18,6 +20,7 @@ using Microsoft.AspNetCore.Components.Web;
 using Microsoft.AspNetCore.Components.Web.HtmlRendering;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.SignalR.Protocol;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.JSInterop;
@@ -28,7 +31,52 @@ namespace Cya2.Web.Tests;
 public sealed class AdminPrerenderingTests
 {
     [Fact]
-    public async Task HttpResponse_PrerendersAdminWithProtectedStateAndDisabledControls()
+    public async Task LargeAdminLists_StartInteractiveCircuitWithinSignalRLimit()
+    {
+        var backend = new Preload { ExtraAccounts = 225 };
+        var authorization = new Authorization();
+        using var root = new WebAuthorizationTestHost();
+        using var host = root.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+        {
+            services.AddSingleton<IAdminPreloadService>(backend);
+            services.AddSingleton<IUserAuthorizationService>(authorization);
+        }));
+        using var client = host.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost") });
+        client.DefaultRequestHeaders.Add(WebAuthorizationTestHost.IdentityHeader, "admin");
+        var html = await client.GetStringAsync("/admin");
+        var state = Regex.Match(html, @"<!--Blazor-Server-Component-State:([^>]+)-->").Groups[1].Value;
+        var markers = Regex.Matches(html, @"<!--Blazor:(\{.*?\})-->")
+            .Select(match => JsonSerializer.Deserialize<JsonElement>(match.Groups[1].Value))
+            .Where(marker => marker.TryGetProperty("type", out var type) && type.GetString() == "server")
+            .OrderBy(marker => marker.GetProperty("sequence").GetInt32())
+            .ToArray();
+        Assert.NotEmpty(state);
+        Assert.NotEmpty(markers);
+        var records = JsonSerializer.Serialize(markers);
+        var protocol = host.Services.GetServices<IHubProtocol>().Single(p => p.Name == "blazorpack");
+        var message = protocol.GetMessageBytes(new InvocationMessage("1", "StartCircuit",
+            ["https://localhost/", "https://localhost/admin", records, state]));
+        Assert.InRange(message.Length, 1, 32768);
+
+        var webSocketClient = host.Server.CreateWebSocketClient();
+        webSocketClient.ConfigureRequest = request => request.Headers[WebAuthorizationTestHost.IdentityHeader] = "admin";
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var socket = await webSocketClient.ConnectAsync(new Uri("wss://localhost/_blazor"), timeout.Token);
+        await socket.SendAsync(Encoding.UTF8.GetBytes("{\"protocol\":\"blazorpack\",\"version\":1}\u001e"), WebSocketMessageType.Text, true, timeout.Token);
+        var buffer = new byte[16384];
+        var handshake = await socket.ReceiveAsync(buffer, timeout.Token);
+        Assert.NotEqual(WebSocketMessageType.Close, handshake.MessageType);
+        Assert.StartsWith("{}", Encoding.UTF8.GetString(buffer, 0, handshake.Count));
+        await socket.SendAsync(message, WebSocketMessageType.Binary, true, timeout.Token);
+        var received = await socket.ReceiveAsync(buffer, timeout.Token);
+        Assert.NotEqual(WebSocketMessageType.Close, received.MessageType);
+        while (authorization.Calls < 2 || backend.AccountCalls < 2 || backend.StaffCalls < 2 || backend.SubAccountCalls < 2)
+            await Task.Delay(20, timeout.Token);
+        Assert.Equal(WebSocketState.Open, socket.State);
+    }
+
+    [Fact]
+    public async Task HttpResponse_PrerendersAdminWithoutListHandoffAndWithDisabledControls()
     {
         var backend = new Preload();
         var authorization = new Authorization();
@@ -50,7 +98,6 @@ public sealed class AdminPrerenderingTests
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Contains("class=\"admin-cards-grid\"", html);
         Assert.Contains("Blazor-Server-Component-State:", html);
-        Assert.DoesNotContain(AdminPrerenderState.Key, html);
         Assert.DoesNotContain("<blazor-ssr", html);
         AssertDisabledControls(html[html.IndexOf("<main ", StringComparison.Ordinal)..]);
         AssertLoads(backend, 1);
@@ -115,7 +162,7 @@ public sealed class AdminPrerenderingTests
         Assert.Equal(0, fixture.ReadField<int>("selectedStaffId"));
         Assert.Equal(0, fixture.ReadField<int>("selectedFundAccountId"));
         AssertDisabledControls(await fixture.HtmlAsync());
-        Assert.Single((await fixture.PersistAsync()).State);
+        Assert.Empty((await fixture.PersistAsync()).State);
         AssertLoads(fixture.Backend, 1);
     }
 
@@ -142,44 +189,36 @@ public sealed class AdminPrerenderingTests
     }
 
     [Fact]
-    public async Task Handoff_ReauthorizesBeforeApplyingStateAndDoesNotRepeatPreloading()
+    public async Task InteractiveInitialization_ReauthorizesBeforeLoadingCachedLists()
     {
         var backend = new Preload();
         await using var prerender = new Fixture(backend);
         await prerender.RenderAsync();
-        var state = await prerender.PersistAsync();
         await using var interactive = new Fixture(backend, interactive: true);
         interactive.Authorization.Pending = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        await interactive.RestoreAsync(state);
         await interactive.BeginRenderAsync();
 
         Assert.Empty(interactive.ReadField<List<Account>>("allAccounts"));
         Assert.Empty(interactive.ReadField<List<AdminUserDto>>("staff"));
         AssertDisabledControls(await interactive.HtmlAsync());
+        AssertLoads(backend, 1);
         interactive.Authorization.Pending.SetResult();
         await interactive.WaitForRenderAsync();
 
         Assert.Equal(1, interactive.Authorization.Calls);
         AssertInitialData(interactive);
         AssertReadyControls(await interactive.HtmlAsync());
-        AssertLoads(backend, 1);
+        AssertLoads(backend, 2);
     }
 
-    [Theory]
-    [InlineData("identity")]
-    [InlineData("database-user")]
-    [InlineData("generation")]
-    public async Task Handoff_ReloadsWhenIdentityOrGenerationChanges(string change)
+    [Fact]
+    public async Task InteractiveInitialization_UsesCurrentPreloadData()
     {
         var backend = new Preload();
         await using var prerender = new Fixture(backend);
         await prerender.RenderAsync();
-        var state = await prerender.PersistAsync();
-        await using var interactive = new Fixture(backend, userId: change == "identity" ? "2" : "1", interactive: true);
-        if (change == "database-user") interactive.Authorization.UserId = 2;
-        if (change == "generation") interactive.Version.Invalidate();
+        await using var interactive = new Fixture(backend, interactive: true);
         backend.AccountName = "Updated primary account";
-        await interactive.RestoreAsync(state);
         await interactive.RenderAsync();
 
         Assert.Equal("Updated primary account", interactive.ReadField<List<Account>>("allAccounts")[0].Fund);
@@ -188,15 +227,13 @@ public sealed class AdminPrerenderingTests
     }
 
     [Fact]
-    public async Task Handoff_DemotionDoesNotApplyOrPersistSavedData()
+    public async Task InteractiveInitialization_DemotedAdminCannotLoadLists()
     {
         var backend = new Preload();
         await using var prerender = new Fixture(backend);
         await prerender.RenderAsync();
-        var state = await prerender.PersistAsync();
         await using var interactive = new Fixture(backend, interactive: true);
         interactive.Authorization.IsAdmin = false;
-        await interactive.RestoreAsync(state);
         await interactive.RenderAsync();
 
         Assert.Empty(interactive.ReadField<List<Account>>("allAccounts"));
@@ -240,20 +277,6 @@ public sealed class AdminPrerenderingTests
         AssertInitialData(fixture);
         Assert.DoesNotContain("role=\"alert\"", await fixture.HtmlAsync());
         AssertReadyControls(await fixture.HtmlAsync());
-    }
-
-    [Fact]
-    public async Task InvalidationDuringInitialization_PreventsStatePersistence()
-    {
-        await using var fixture = new Fixture();
-        fixture.Backend.Pending = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        await fixture.BeginRenderAsync();
-        fixture.Version.Invalidate();
-        fixture.Backend.Pending.SetResult();
-        await fixture.WaitForRenderAsync();
-
-        AssertInitialData(fixture);
-        Assert.Empty((await fixture.PersistAsync()).State);
     }
 
     [Theory]
@@ -355,7 +378,6 @@ public sealed class AdminPrerenderingTests
         private Admin admin = null!;
         public Preload Backend { get; }
         public Authorization Authorization { get; } = new();
-        public CacheInvalidationVersion Version { get; } = new();
         public TestNavigation Navigation { get; } = new();
         public ISessionUserStateService Session => scope.ServiceProvider.GetRequiredService<ISessionUserStateService>();
         private ComponentStatePersistenceManager Persistence => scope.ServiceProvider.GetRequiredService<ComponentStatePersistenceManager>();
@@ -369,7 +391,6 @@ public sealed class AdminPrerenderingTests
             {
                 services.AddSingleton<IAdminPreloadService>(Backend);
                 services.AddSingleton<IUserAuthorizationService>(Authorization);
-                services.AddSingleton<ICacheInvalidationVersion>(Version);
                 services.AddSingleton<AuthenticationStateProvider>(new Authentication(userId));
                 services.AddSingleton<IJSRuntime, UnusedJs>();
                 services.AddSingleton<NavigationManager>(Navigation);
@@ -397,7 +418,6 @@ public sealed class AdminPrerenderingTests
                 ? Task.CompletedTask
                 : (Task)typeof(Admin).GetMethod(method, BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(admin, null)!)), null));
         public Task<string> HtmlAsync() => renderer.Dispatcher.InvokeAsync(() => WebUtility.HtmlDecode(rendered.ToHtmlString()));
-        public Task RestoreAsync(StateStore store) => Persistence.RestoreStateAsync(store);
         public async Task<StateStore> PersistAsync()
         {
             var store = new StateStore();
@@ -431,28 +451,33 @@ public sealed class AdminPrerenderingTests
 
     private sealed class Preload : IAdminPreloadService
     {
-        public int AccountCalls { get; private set; }
-        public int StaffCalls { get; private set; }
-        public int SubAccountCalls { get; private set; }
+        private int accountCalls;
+        private int staffCalls;
+        private int subAccountCalls;
+        public int ExtraAccounts { get; set; }
+        public int AccountCalls => Volatile.Read(ref accountCalls);
+        public int StaffCalls => Volatile.Read(ref staffCalls);
+        public int SubAccountCalls => Volatile.Read(ref subAccountCalls);
         public string AccountName { get; set; } = "Primary A";
         public string? Failure { get; set; }
-        public TaskCompletionSource? Pending { get; set; }
-        public async Task<IReadOnlyList<Account>> GetAccountsAsync(CancellationToken cancellationToken = default)
+        public Task<IReadOnlyList<Account>> GetAccountsAsync(CancellationToken cancellationToken = default)
         {
-            AccountCalls++;
-            if (Pending is not null) await Pending.Task;
-            if (Failure == "accounts") throw new InvalidOperationException("Account read failed.");
-            return [new() { AccountId = 1, Fund = AccountName }, new() { AccountId = 2, AccountKind = "Intern", Fund = "Intern configuration", DisplayName = "Example Intern", InternSourceId = "opaque-Intern-ID" }];
+            Interlocked.Increment(ref accountCalls);
+            if (Failure == "accounts") return Task.FromException<IReadOnlyList<Account>>(new InvalidOperationException("Account read failed."));
+            IReadOnlyList<Account> accounts = new[] { new Account { AccountId = 1, Fund = AccountName }, new Account { AccountId = 2, AccountKind = "Intern", Fund = "Intern configuration", DisplayName = "Example Intern", InternSourceId = "opaque-Intern-ID" } }
+                .Concat(Enumerable.Range(0, ExtraAccounts).Select(i => new Account { AccountId = i + 10, Fund = $"Synthetic account {i}", AccountingClass = $"Synthetic class {i}", AccountNumber = $"{i:D6}" }))
+                .ToArray();
+            return Task.FromResult(accounts);
         }
         public Task<IReadOnlyList<AdminUserDto>> GetStaffAsync(CancellationToken cancellationToken = default)
         {
-            StaffCalls++;
+            Interlocked.Increment(ref staffCalls);
             return Failure == "staff" ? Task.FromException<IReadOnlyList<AdminUserDto>>(new InvalidOperationException("Staff read failed."))
                 : Task.FromResult<IReadOnlyList<AdminUserDto>>([new() { Id = 3, Name = "Example staff", Email = "example@example.org", AuthLevel = "User" }]);
         }
         public Task<IReadOnlyList<SubAccount>> GetSubAccountsAsync(CancellationToken cancellationToken = default)
         {
-            SubAccountCalls++;
+            Interlocked.Increment(ref subAccountCalls);
             return Failure == "subaccounts" ? Task.FromException<IReadOnlyList<SubAccount>>(new InvalidOperationException("Subaccount read failed."))
                 : Task.FromResult<IReadOnlyList<SubAccount>>([new() { Id = 4, AccountId = 1, SubFund = "Secondary A", Kind = "Separate" }]);
         }
@@ -463,14 +488,15 @@ public sealed class AdminPrerenderingTests
 
     private sealed class Authorization : IUserAuthorizationService
     {
-        public int Calls { get; private set; }
+        private int calls;
+        public int Calls => Volatile.Read(ref calls);
         public int UserId { get; set; } = 1;
         public bool IsAdmin { get; set; } = true;
         public bool Fail { get; set; }
         public TaskCompletionSource? Pending { get; set; }
         public async Task<UserAuthorizationResult> ValidateUserAsync(string userIdentifier)
         {
-            Calls++;
+            Interlocked.Increment(ref calls);
             if (Pending is not null) await Pending.Task;
             if (Fail) throw new InvalidOperationException("Authorization database unavailable.");
             return new(true, true, IsAdmin, false, UserId, string.Empty);
