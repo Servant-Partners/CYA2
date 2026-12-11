@@ -452,7 +452,8 @@ public sealed class ImportValidationTests
 
     private static void AssertContactEvidence(IReadOnlyList<CanonicalDonationWriteModel> rows)
     {
-        var direct = Assert.IsType<NormalizedDonation>(JsonSerializer.Deserialize<NormalizedDonation>(rows[0].SourceEvidenceJson));
+        var directEvidence = Assert.IsType<string>(rows[0].SourceEvidenceJson);
+        var direct = Assert.IsType<NormalizedDonation>(JsonSerializer.Deserialize<NormalizedDonation>(directEvidence));
         Assert.False(direct.IsSoftCredit);
         Assert.False(direct.IsThirdPartySoftCredit);
         Assert.Equal(new[]
@@ -463,7 +464,8 @@ public sealed class ImportValidationTests
         }, direct.Contacts);
         Assert.Equal(new DonationAddress("1 Synthetic Street", null, null, null, null), Assert.Single(direct.Addresses));
 
-        var intermediary = Assert.IsType<NormalizedDonation>(JsonSerializer.Deserialize<NormalizedDonation>(rows[1].SourceEvidenceJson));
+        var intermediaryEvidence = Assert.IsType<string>(rows[1].SourceEvidenceJson);
+        var intermediary = Assert.IsType<NormalizedDonation>(JsonSerializer.Deserialize<NormalizedDonation>(intermediaryEvidence));
         Assert.True(intermediary.IsSoftCredit || intermediary.IsThirdPartySoftCredit);
         Assert.Empty(intermediary.Contacts);
         Assert.Empty(intermediary.Addresses);

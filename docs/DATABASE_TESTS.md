@@ -14,7 +14,7 @@ dotnet test tests/Cya2.Database.Tests/Cya2.Database.Tests.csproj --configuration
 Remove-Item Env:CYA2_RUN_MYSQL_TESTS
 ```
 
-Set the variable before test discovery. In Visual Studio, restart the IDE from an environment with that variable set and rediscover tests, or use the terminal command above. Ordinary solution runs without the variable report these tests as **skipped**. When enabled, missing Docker, image-pull failures, startup failures and database errors fail tests; they are not silently skipped.
+Set the variable before test discovery. In Visual Studio, restart the IDE from an environment with that variable set and rediscover tests, or use the terminal command above. Ordinary solution runs without the variable report these tests as **skipped**. When enabled, missing Docker, image-pull failures, startup failures and database errors fail tests; they are not silently skipped. Docker command failures include the exit code and diagnostic output with the generated MySQL password redacted, so CI failures can distinguish image-pull and daemon errors.
 
 The fixture generates credentials, starts a loopback-only random host port, waits for MySQL readiness, creates a fresh database and restricted runtime identity for each test, and removes the container after execution. It does not mount host data or reuse a developer database. A forcibly terminated test host can leave a container behind: remove only the container with the generated `cya2-tests-` name shown by `docker ps -a` using `docker rm --force <container-name>`.
 

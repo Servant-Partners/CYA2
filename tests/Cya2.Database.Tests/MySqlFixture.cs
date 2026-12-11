@@ -29,10 +29,10 @@ public sealed class MySqlFixture : IAsyncLifetime
             var started = await RunAsync("docker", ["run", "--detach", "--rm", "--name", _container,
                 "--publish", "127.0.0.1::3306", "--env", "MYSQL_ROOT_PASSWORD", "--env", "MYSQL_ROOT_HOST=%", "mysql:8.4.11"],
                 new Dictionary<string, string> { ["MYSQL_ROOT_PASSWORD"] = _password }, TimeSpan.FromMinutes(5));
-            if (started.ExitCode != 0) throw new InvalidOperationException("Unable to start disposable MySQL container. Check Docker and image availability.");
+            if (started.ExitCode != 0) throw DockerFailure("start disposable MySQL container", started, _password);
             _started = true;
             var port = await RunAsync("docker", ["port", _container, "3306/tcp"]);
-            if (port.ExitCode != 0) throw new InvalidOperationException("Unable to resolve MySQL container port.");
+            if (port.ExitCode != 0) throw DockerFailure("resolve MySQL container port", port, _password);
             _serverConnection = new MySqlConnectionStringBuilder
             {
                 Server = "127.0.0.1", Port = uint.Parse(port.Output.Trim().Split(':').Last()),
@@ -66,8 +66,14 @@ public sealed class MySqlFixture : IAsyncLifetime
         if (!_started) return;
         MySqlConnection.ClearAllPools();
         var result = await RunAsync("docker", ["rm", "--force", _container]);
-        if (result.ExitCode != 0) throw new InvalidOperationException("Unable to remove integration-test container: " + _container);
+        if (result.ExitCode != 0) throw DockerFailure("remove integration-test container " + _container, result, _password);
         _started = false;
+    }
+
+    internal static InvalidOperationException DockerFailure(string operation, CommandResult result, string password)
+    {
+        var output = string.IsNullOrEmpty(password) ? result.Output : result.Output.Replace(password, "[REDACTED]", StringComparison.Ordinal);
+        return new InvalidOperationException($"Unable to {operation}. Docker exit code: {result.ExitCode}. Output: {output}");
     }
 
     public async Task<TestDatabase> CreateDatabaseAsync()
