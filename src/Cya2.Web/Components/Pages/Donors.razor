@@ -162,7 +162,7 @@
                                         InputAttributes="@(new Dictionary<string, object> { ["aria-label"] = Localizer["SearchDonors"].Value })"
                                         FilterOperator="StringFilterOperator.Contains"
                                         FilterCaseSensitivity="FilterCaseSensitivity.CaseInsensitive"
-                                        FilterDelay="0"
+                                        FilterDelay="150"
                                         Change="@OnAutocompleteChanged"
                                         Style="width:100%;"
                                         @oninput="OnSearchInput"

@@ -6,5 +6,4 @@ public sealed class AccountAccessUserDto
     public string Name { get; init; } = string.Empty;
     public string Email { get; init; } = string.Empty;
     public string AuthLevel { get; init; } = string.Empty;
-    public bool IsGlobalViewer { get; init; }
 }
