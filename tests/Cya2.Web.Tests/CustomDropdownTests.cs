@@ -113,6 +113,22 @@ public sealed class CustomDropdownTests
     }
 
     [Fact]
+    public async Task FilterInput_UsesValidTimerAndAppliesTypedSearch()
+    {
+        await using var fixture = new Fixture();
+        var parameters = Parameters(7);
+        parameters["Searchable"] = true;
+        var root = await fixture.RenderAsync<CustomDropdown<Entry, int>>(parameters);
+        var dropdown = fixture.DropDown<int>();
+
+        fixture.Js.InputValue = "LPH";
+        var search = await fixture.Renderer.Dispatcher.InvokeAsync(() => dropdown.FilterAsync("LPH"));
+
+        Assert.Equal("LPH", search);
+        Assert.Equal(new[] { "Alpha" }, OptionMarkup(await fixture.HtmlAsync(root)).Select(PlainText));
+    }
+
+    [Fact]
     public async Task MouseSelectionAndReselection_NotifyOnceIncludingAddNewZero()
     {
         await using var fixture = new Fixture();
@@ -201,6 +217,18 @@ public sealed class CustomDropdownTests
     public sealed class TestDropDown<T> : AdminDropDown<T>
     {
         public Task ChooseAsync(object item) => OnSelectItem(item);
+        public async Task<string> FilterAsync(string text)
+        {
+            var searchApplied = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var originalCallback = SearchTextChanged;
+            SearchTextChanged = EventCallback.Factory.Create<string>(this, async value =>
+            {
+                await originalCallback.InvokeAsync(value);
+                searchApplied.TrySetResult(value);
+            });
+            await OnFilterInput(new ChangeEventArgs { Value = text });
+            return await searchApplied.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        }
         public Task KeyAsync(string key, bool filter = false) => filter
             ? OnFilterKeyPress(new KeyboardEventArgs { Key = key, Code = key })
             : OnKeyPress(new KeyboardEventArgs { Key = key, Code = key });
@@ -265,6 +293,7 @@ public sealed class CustomDropdownTests
     {
         public List<string> Calls { get; } = [];
         public bool PopupOpen { get; private set; }
+        public string InputValue { get; set; } = string.Empty;
 
         public ValueTask<T> InvokeAsync<T>(string identifier, object?[]? args)
         {
@@ -275,7 +304,8 @@ public sealed class CustomDropdownTests
             {
                 "Radzen.popupOpened" => PopupOpen,
                 "Radzen.focusListItem" => Math.Max(0, (int)args![3]! + ((bool)args[2]! ? 1 : -1)),
-                "Radzen.getInputValue" or "Radzen.setInputValue" => string.Empty,
+                "Radzen.getInputValue" => InputValue,
+                "Radzen.setInputValue" => string.Empty,
                 _ => default(T)
             };
             return ValueTask.FromResult(result is null ? default! : (T)result);

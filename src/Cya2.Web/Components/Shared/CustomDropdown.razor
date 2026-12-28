@@ -5,7 +5,7 @@
     <AdminDropDown TValue="TValue" Data="@options" TextProperty="Text" ValueProperty="Value"
                    Value="@Value" ValueChanged="@OnValueChanged" Class="custom-dropdown-toggle"
                    Disabled="@Disabled" Placeholder="@Placeholder" aria-label="@(AccessibleName ?? Placeholder)"
-                   AllowClear="false" AllowFiltering="@Searchable" FilterAsYouType="true" FilterDelay="0"
+                   AllowClear="false" AllowFiltering="@Searchable" FilterAsYouType="true" FilterDelay="150"
                    FilterOperator="StringFilterOperator.Contains" FilterCaseSensitivity="FilterCaseSensitivity.CaseInsensitive"
                    FilterPlaceholder="@SearchPlaceholder" SearchAriaLabel="@SearchPlaceholder"
                    SearchText="@searchText" SearchTextChanged="@OnSearchTextChanged" Open="@ResetSearch" ClearSearchAfterSelection="true"

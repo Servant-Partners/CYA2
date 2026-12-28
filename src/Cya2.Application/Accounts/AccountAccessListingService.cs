@@ -8,20 +8,17 @@ namespace Cya2.Application.Services;
 public sealed class AccountAccessListingService : IAccountAccessListingService
 {
     private readonly IUserAccountAccessRepository _userAccountAccessRepository;
-    private readonly IUserRepository _userRepository;
     private readonly IAccountRepository _accountRepository;
     private readonly IAdminAuthorizationContext _adminAuthorizationContext;
     private readonly ILogger<AccountAccessListingService> _logger;
 
     public AccountAccessListingService(
         IUserAccountAccessRepository userAccountAccessRepository,
-        IUserRepository userRepository,
         IAccountRepository accountRepository,
         IAdminAuthorizationContext adminAuthorizationContext,
         ILogger<AccountAccessListingService> logger)
     {
         _userAccountAccessRepository = userAccountAccessRepository;
-        _userRepository = userRepository;
         _accountRepository = accountRepository;
         _adminAuthorizationContext = adminAuthorizationContext;
         _logger = logger;
@@ -45,10 +42,9 @@ public sealed class AccountAccessListingService : IAccountAccessListingService
             }
 
             var assignedUsers = await _userAccountAccessRepository.GetAccountUsersAsync(accountId);
-            var globalUsers = await _userRepository.GetAllAsync();
 
             return assignedUsers
-                .Concat(globalUsers.Where(user => user.CanViewAllAccounts()))
+                .Where(user => !user.CanViewAllAccounts())
                 .Where(user => user.Id > 0 && !string.IsNullOrWhiteSpace(user.Email) && !string.IsNullOrWhiteSpace(user.Name))
                 .GroupBy(user => user.Id)
                 .Select(group => group.First())
@@ -57,8 +53,7 @@ public sealed class AccountAccessListingService : IAccountAccessListingService
                     Id = user.Id,
                     Name = user.Name,
                     Email = user.Email,
-                    AuthLevel = user.AuthLevel,
-                    IsGlobalViewer = user.CanViewAllAccounts()
+                    AuthLevel = user.AuthLevel
                 })
                 .OrderBy(user => user.Name)
                 .ThenBy(user => user.Email)
